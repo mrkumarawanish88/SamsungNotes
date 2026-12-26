@@ -40,6 +40,7 @@ import com.notes.handwriting.ui.canvas.HandwritingView
 import com.notes.handwriting.ui.toolbar.CompactTopToolbar
 import com.notes.handwriting.ui.toolbar.EraseAllConfirmationDialog
 import com.notes.handwriting.ui.toolbar.NotebooksPickerDialog
+import com.notes.handwriting.ui.toolbar.UnlockFullVersionDialog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -48,7 +49,15 @@ class MainActivity : ComponentActivity() {
 
     private val viewModel: NotesViewModel by viewModels {
         val app = application as NotesApplication
-        NotesViewModel.Factory(app.notebookRepository, app.preferencesRepository)
+        val installTimeMs = runCatching {
+            packageManager.getPackageInfo(packageName, 0).firstInstallTime
+        }.getOrDefault(0L)
+        NotesViewModel.Factory(
+            notebookRepository = app.notebookRepository,
+            preferencesRepository = app.preferencesRepository,
+            playBillingManager = app.playBillingManager,
+            firstInstallTimeMs = installTimeMs
+        )
     }
 
     private var handwritingViewRef: HandwritingView? = null
@@ -58,11 +67,20 @@ class MainActivity : ComponentActivity() {
         enableImmersiveFullscreen()
 
         setContent {
+            val app = application as NotesApplication
             HandwritingAppScreen(
                 viewModel = viewModel,
-                onViewCreated = { handwritingViewRef = it }
+                onViewCreated = { handwritingViewRef = it },
+                onLaunchUnlockPurchase = {
+                    app.playBillingManager.launchUnlockPurchase(this@MainActivity)
+                }
             )
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        viewModel.onAppResumed()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -97,7 +115,8 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun HandwritingAppScreen(
     viewModel: NotesViewModel,
-    onViewCreated: (HandwritingView) -> Unit
+    onViewCreated: (HandwritingView) -> Unit,
+    onLaunchUnlockPurchase: () -> Unit
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val coroutineScope = rememberCoroutineScope()
@@ -140,6 +159,7 @@ private fun HandwritingAppScreen(
             },
             update = { view ->
                 val prefs = uiState.preferences
+                view.isReadOnly = !uiState.entitlementState.canEdit
                 view.updateToolConfig(
                     activeTool = prefs.activeTool,
                     pencilColorArgb = prefs.pencilColorArgb,
@@ -180,6 +200,8 @@ private fun HandwritingAppScreen(
             NotebooksPickerDialog(
                 notebooks = uiState.notebooks,
                 activeNotebookId = uiState.activeNotebookId,
+                entitlementState = uiState.entitlementState,
+                formattedPrice = uiState.billingStatus.formattedPrice,
                 onSelectNotebook = { targetId ->
                     val view = handwritingView ?: return@NotebooksPickerDialog
                     view.commitActiveStrokeIfAny()
@@ -208,12 +230,14 @@ private fun HandwritingAppScreen(
                             currentScrollOffsetY = view.scrollOffsetY,
                             currentContentHeightPx = view.contentHeightPx
                         )
-                        view.loadNotebookState(
-                            strokes = snapshot.strokes,
-                            savedContentHeightPx = snapshot.contentHeightPx,
-                            savedScrollOffsetY = snapshot.scrollOffsetY,
-                            notebookId = snapshot.notebookId
-                        )
+                        if (snapshot != null) {
+                            view.loadNotebookState(
+                                strokes = snapshot.strokes,
+                                savedContentHeightPx = snapshot.contentHeightPx,
+                                savedScrollOffsetY = snapshot.scrollOffsetY,
+                                notebookId = snapshot.notebookId
+                            )
+                        }
                     }
                 },
                 onRenameNotebook = viewModel::renameNotebook,
@@ -232,7 +256,18 @@ private fun HandwritingAppScreen(
                         }
                     }
                 },
+                onOpenUnlock = viewModel::openUnlockDialog,
                 onDismiss = viewModel::dismissNotebooksDialog
+            )
+        }
+
+        if (uiState.showUnlockDialog) {
+            UnlockFullVersionDialog(
+                entitlementState = uiState.entitlementState,
+                billingStatus = uiState.billingStatus,
+                onPurchaseUnlock = onLaunchUnlockPurchase,
+                onRestorePurchase = viewModel::restorePurchases,
+                onDismiss = viewModel::dismissUnlockDialog
             )
         }
 

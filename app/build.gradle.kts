@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
@@ -5,12 +7,23 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
+val keystorePropsFile = rootProject.file("keystore.properties")
+val keystoreProps = Properties().apply {
+    if (keystorePropsFile.exists()) {
+        keystorePropsFile.inputStream().use { load(it) }
+    }
+}
+
+fun signingProp(propKey: String, envKey: String): String? =
+    keystoreProps.getProperty(propKey)?.takeIf { it.isNotBlank() }
+        ?: System.getenv(envKey)?.takeIf { it.isNotBlank() }
+
 android {
     namespace = "com.notes.handwriting"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.notes.handwriting"
+        applicationId = "com.awanish.notebook"
         minSdk = 29
         targetSdk = 35
         versionCode = 1
@@ -19,8 +32,31 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    val releaseStorePath = signingProp("storeFile", "RELEASE_STORE_FILE")
+    val releaseStorePassword = signingProp("storePassword", "RELEASE_STORE_PASSWORD")
+    val releaseKeyAlias = signingProp("keyAlias", "RELEASE_KEY_ALIAS")
+    val releaseKeyPassword = signingProp("keyPassword", "RELEASE_KEY_PASSWORD")
+    val hasReleaseSigning = !releaseStorePath.isNullOrBlank() &&
+        !releaseStorePassword.isNullOrBlank() &&
+        !releaseKeyAlias.isNullOrBlank() &&
+        !releaseKeyPassword.isNullOrBlank()
+
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = file(releaseStorePath!!)
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
+    }
+
     buildTypes {
         release {
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(
@@ -73,6 +109,7 @@ dependencies {
     ksp(libs.androidx.room.compiler)
 
     implementation(libs.androidx.datastore.preferences)
+    implementation(libs.play.billing.ktx)
     implementation(libs.kotlinx.coroutines.android)
 
     testImplementation(libs.junit)

@@ -47,13 +47,13 @@ We evaluated **Jetpack Ink API (`androidx.ink`)** against an **optimised native 
 - JDK 17–22 (tested on OpenJDK 21; note Gradle 8.8 does not run on JDK 25+)
 - Android SDK Platform 35 & Build-Tools 35.0.0
 
-### Build Debug & Release APKs
+### Build Debug & Release Builds
 ```bash
 ./gradlew assembleDebug
-./gradlew assembleRelease
+./gradlew bundleRelease
 ```
 - Debug APK: `app/build/outputs/apk/debug/app-debug.apk`
-- Release APK (R8 minified): `app/build/outputs/apk/release/app-release-unsigned.apk`
+- Signed Play Store Bundle: `app/build/outputs/bundle/release/app-release.aab` (see [PLAY_STORE_LISTING.md](PLAY_STORE_LISTING.md) for signing & Play Console instructions)
 
 ### Run Unit & Instrumentation Tests
 ```bash
@@ -65,7 +65,7 @@ We evaluated **Jetpack Ink API (`androidx.ink`)** against an **optimised native 
 Pass `--user 0` on Samsung One UI devices with Dual Messenger enabled so it installs only to your main profile:
 ```bash
 adb install -r --user 0 app/build/outputs/apk/debug/app-debug.apk
-adb shell am start --user 0 -n com.notes.handwriting/.MainActivity
+adb shell am start --user 0 -n com.awanish.notebook/com.notes.handwriting.MainActivity
 ```
 
 ---
@@ -107,7 +107,7 @@ Contributions, bug reports, and S Pen / stylus testing feedback are welcome!
 - **Found a bug?** Open a [Bug Report](https://github.com/mrkumarawanish88/SamsungNotes/issues/new?template=bug_report.yml).
 - **Have an idea?** Open a [Feature Request](https://github.com/mrkumarawanish88/SamsungNotes/issues/new?template=feature_request.yml).
 - **Want to submit code?** Read [CONTRIBUTING.md](CONTRIBUTING.md) and our [Code of Conduct](CODE_OF_CONDUCT.md).
-- **Security or privacy concern?** See [SECURITY.md](SECURITY.md).
+- **Security or privacy concern?** See [SECURITY.md](SECURITY.md) and [PRIVACY_POLICY.md](PRIVACY_POLICY.md).
 
 ---
 

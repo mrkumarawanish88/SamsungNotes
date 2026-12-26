@@ -10,8 +10,8 @@ set -euo pipefail
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 AVD_NAME="${AVD_NAME:-Samsung_S24_Ultra_Test}"
 SYSTEM_IMAGE="${SYSTEM_IMAGE:-system-images;android-35;google_apis;arm64-v8a}"
-PACKAGE_NAME="com.notes.handwriting"
-MAIN_ACTIVITY="${PACKAGE_NAME}/.MainActivity"
+PACKAGE_NAME="com.awanish.notebook"
+MAIN_ACTIVITY="${PACKAGE_NAME}/com.notes.handwriting.MainActivity"
 ARTIFACTS_DIR="${PROJECT_DIR}/emulator_artifacts"
 
 echo "==> Project directory: ${PROJECT_DIR}"

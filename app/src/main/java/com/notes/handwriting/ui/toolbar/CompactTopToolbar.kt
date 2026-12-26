@@ -47,10 +47,13 @@ import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
@@ -77,6 +80,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.notes.handwriting.billing.BillingUiStatus
+import com.notes.handwriting.billing.EntitlementState
 import com.notes.handwriting.data.local.NotebookSummary
 import com.notes.handwriting.model.ActiveTool
 import com.notes.handwriting.model.EraserMode
@@ -793,10 +798,13 @@ fun EraseAllConfirmationDialog(
 fun NotebooksPickerDialog(
     notebooks: List<NotebookSummary>,
     activeNotebookId: String,
+    entitlementState: EntitlementState,
+    formattedPrice: String,
     onSelectNotebook: (String) -> Unit,
     onCreateNotebook: (String?) -> Unit,
     onRenameNotebook: (String, String) -> Unit,
     onDeleteNotebook: (String) -> Unit,
+    onOpenUnlock: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val dateFormatter = remember { SimpleDateFormat("MMM d, HH:mm", Locale.getDefault()) }
@@ -823,8 +831,12 @@ fun NotebooksPickerDialog(
                 )
                 TextButton(
                     onClick = {
-                        newNotebookTitle = ""
-                        showCreateDialog = true
+                        if (!entitlementState.canEdit) {
+                            onOpenUnlock()
+                        } else {
+                            newNotebookTitle = ""
+                            showCreateDialog = true
+                        }
                     },
                     modifier = Modifier.testTag("notebooks_create_new")
                 ) {
@@ -840,19 +852,76 @@ fun NotebooksPickerDialog(
             }
         },
         text = {
-            if (notebooks.isEmpty()) {
-                Text(
-                    text = "No saved notes yet. Tap New Note to start one.",
-                    fontSize = 14.sp,
-                    color = Color(0xFF555555)
-                )
-            } else {
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 360.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                // Subtle trial / lifetime unlock status strip
+                when (entitlementState) {
+                    is EntitlementState.TrialActive -> {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 10.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(Color(0xFFF1F5FE))
+                                .clickable(onClick = onOpenUnlock)
+                                .padding(horizontal = 10.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            val dayText = if (entitlementState.daysRemaining == 1) "1 day left" else "${entitlementState.daysRemaining} days left"
+                            Text(
+                                text = "Free trial • $dayText",
+                                fontSize = 12.sp,
+                                color = Color(0xFF333333)
+                            )
+                            Text(
+                                text = "Unlock $formattedPrice",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color(0xFF1A73E8)
+                            )
+                        }
+                    }
+                    is EntitlementState.TrialExpired -> {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 10.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(Color(0xFFFDECEB))
+                                .clickable(onClick = onOpenUnlock)
+                                .padding(horizontal = 10.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "Trial ended • Read-only",
+                                fontSize = 12.sp,
+                                color = Color(0xFFB3261E)
+                            )
+                            Text(
+                                text = "Unlock $formattedPrice",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color(0xFF1A73E8)
+                            )
+                        }
+                    }
+                    is EntitlementState.Unlocked -> Unit
+                }
+
+                if (notebooks.isEmpty()) {
+                    Text(
+                        text = "No saved notes yet. Tap New Note to start one.",
+                        fontSize = 14.sp,
+                        color = Color(0xFF555555)
+                    )
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 320.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                     items(notebooks, key = { it.id }) { item ->
                         val isActive = item.id == activeNotebookId
                         Row(
@@ -915,6 +984,7 @@ fun NotebooksPickerDialog(
                             }
                         }
                     }
+                }
                 }
             }
         },
@@ -1025,4 +1095,85 @@ fun NotebooksPickerDialog(
             }
         )
     }
+}
+
+@Composable
+fun UnlockFullVersionDialog(
+    entitlementState: EntitlementState,
+    billingStatus: BillingUiStatus,
+    onPurchaseUnlock: () -> Unit,
+    onRestorePurchase: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val isExpired = entitlementState is EntitlementState.TrialExpired
+    val title = if (isExpired) "Your 30-day free trial ended" else "Unlock Quick Notebook"
+    val body = if (isExpired) {
+        "Unlock unlimited writing and new notebooks forever with a single ${billingStatus.formattedPrice} one-time purchase. You can still view and scroll all your existing notes."
+    } else {
+        val days = (entitlementState as? EntitlementState.TrialActive)?.daysRemaining ?: 30
+        "You have $days day${if (days == 1) "" else "s"} left in your free trial. Unlock lifetime access anytime with a single ${billingStatus.formattedPrice} one-time purchase — no subscription, no ads."
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Color.White,
+        title = {
+            Text(
+                text = title,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = Color(0xFF111111)
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = body,
+                    fontSize = 14.sp,
+                    color = Color(0xFF444444)
+                )
+                val statusMsg = billingStatus.statusMessage
+                if (!statusMsg.isNullOrBlank()) {
+                    Text(
+                        text = statusMsg,
+                        fontSize = 12.sp,
+                        color = Color(0xFFB3261E)
+                    )
+                }
+                Button(
+                    onClick = onPurchaseUnlock,
+                    enabled = !billingStatus.isPurchasePending,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("unlock_purchase_button"),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1A73E8))
+                ) {
+                    Text(
+                        text = if (billingStatus.isPurchasePending) {
+                            "Payment Pending..."
+                        } else {
+                            "Unlock Forever — ${billingStatus.formattedPrice}"
+                        },
+                        color = Color.White
+                    )
+                }
+                OutlinedButton(
+                    onClick = onRestorePurchase,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("unlock_restore_button")
+                ) {
+                    Text("Restore Purchase", color = Color(0xFF1A73E8))
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(
+                    text = if (isExpired) "View Notes (Read-Only)" else "Continue Free Trial",
+                    color = Color(0xFF555555)
+                )
+            }
+        }
+    )
 }

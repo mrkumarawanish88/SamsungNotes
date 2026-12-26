@@ -10,7 +10,7 @@ Before opening a pull request for a new feature, please keep our core goals in m
 - **Offline-first & private:** Do not add `INTERNET` permissions, analytics, ads, or cloud tracking.
 - **Low-latency handwriting first:** Avoid allocations, blocking I/O, or heavy work on the `HandwritingView` hot path (`onTouchEvent` / `onDraw`).
 - **Minimal, distraction-free UI:** Keep the white canvas maximized and the top toolbar compact.
-- **License compatibility:** By submitting a contribution, you agree that your contribution is licensed under the project's [PolyForm Noncommercial License 1.0.0](LICENSE) (free to clone, modify, share, and use for noncommercial purposes; no commercial use or resale without permission from the copyright holder).
+- **License & commercial distribution grant:** By submitting a contribution, you agree that (1) your contribution is licensed under the project's [PolyForm Noncommercial License 1.0.0](LICENSE) for public repository users, and (2) you grant the repository copyright holder a perpetual, worldwide, royalty-free, non-exclusive license to use, modify, and distribute your contribution in official builds of **Quick Notebook** (including paid Google Play Store releases).
 
 ---
 
