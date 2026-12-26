@@ -1,6 +1,12 @@
 # Full-Screen Handwriting Notes (S Pen Optimised)
 
-A native Android, offline-first, distraction-free handwriting application inspired by Samsung Notes' Screen Off Memo experience—designed for unlocked use on the **Samsung Galaxy S24 Ultra** and its **S Pen**.
+[![Android CI](https://github.com/mrkumarawanish88/SamsungNotes/actions/workflows/android-ci.yml/badge.svg)](https://github.com/mrkumarawanish88/SamsungNotes/actions/workflows/android-ci.yml)
+[![License: PolyForm Noncommercial 1.0.0](https://img.shields.io/badge/License-PolyForm%20Noncommercial%201.0.0-blue.svg)](LICENSE)
+[![Android API](https://img.shields.io/badge/Android-API%2029%2B-3DDC84.svg)](https://developer.android.com/)
+
+A native Android, offline-first, distraction-free handwriting application inspired by Samsung Notes' Screen Off Memo experience—designed for unlocked use on the **Samsung Galaxy S24 Ultra** and its **S Pen** (and compatible with other Android stylus devices running Android 10 / API 29+).
+
+> **Privacy:** Strictly 100% offline. Declares **no `INTERNET` permission**, no ads, no accounts, and no telemetry. All notebooks are stored locally on your device.
 
 ---
 
@@ -91,3 +97,33 @@ adb shell am start --user 0 -n com.notes.handwriting/.MainActivity
 - **Android Instrumentation Tests (`./gradlew connectedDebugAndroidTest` on API 35 `Samsung_S24_Ultra_Test` AVD):** **15 / 15 passed** (`EmulatorFunctionalTest`, `MainActivityTest`, `PalmStylusTest`, `NotebookDaoTest`).
 - **Android Lint (`./gradlew lintDebug`):** **0 errors**.
 - **Physical Device Deployment (`SM-S928B` Galaxy S24 Ultra):** Verified cold launch (~420 ms), Room v1→v2 migration, zero startup crashes, and no-scroll 8-icon toolbar layout.
+
+---
+
+## 5. Contributing & Reporting Bugs
+
+Contributions, bug reports, and S Pen / stylus testing feedback are welcome!
+
+- **Found a bug?** Open a [Bug Report](https://github.com/mrkumarawanish88/SamsungNotes/issues/new?template=bug_report.yml).
+- **Have an idea?** Open a [Feature Request](https://github.com/mrkumarawanish88/SamsungNotes/issues/new?template=feature_request.yml).
+- **Want to submit code?** Read [CONTRIBUTING.md](CONTRIBUTING.md) and our [Code of Conduct](CODE_OF_CONDUCT.md).
+- **Security or privacy concern?** See [SECURITY.md](SECURITY.md).
+
+---
+
+## 6. License
+
+This project is licensed under the **[PolyForm Noncommercial License 1.0.0](LICENSE)** (source-available, noncommercial).
+
+In plain English:
+- **You MAY:** clone, fork, build, modify, share, and use this software freely for **personal, educational, research, or other noncommercial purposes**.
+- **You MAY NOT:** sell this software, offer it as a paid/commercial product or service, or use it for commercial purposes without separate written permission from the copyright holder.
+- **Required Notice:** Keep the `Required Notice` and license text intact when sharing copies or modified versions.
+
+For commercial licensing inquiries, please contact the repository owner.
+
+---
+
+## 7. Trademark Disclaimer
+
+This is an independent community project and is **not affiliated with, endorsed by, or sponsored by Samsung Electronics Co., Ltd.** "Samsung", "Galaxy", "S Pen", and "Samsung Notes" are trademarks of Samsung Electronics Co., Ltd.

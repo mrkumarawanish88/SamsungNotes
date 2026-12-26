@@ -4,8 +4,8 @@
 **Audit Baseline Checkpoint:** Git commit `dd89c25` (tag: `qa-baseline-pre-audit`)  
 **Audit Date:** 2026-12-25  
 **Target Device:** Samsung Galaxy S24 Ultra (S Pen, QHD+ 1440×3120, 505 ppi, 120 Hz)  
-**Debug APK Path:** `/home/antigravity/mrkumarawanish88/SamsungNotes/app/build/outputs/apk/debug/app-debug.apk`  
-**Instrumentation Test APK Path:** `/home/antigravity/mrkumarawanish88/SamsungNotes/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk`
+**Debug APK Path:** `app/build/outputs/apk/debug/app-debug.apk`  
+**Instrumentation Test APK Path:** `app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk`
 
 ---
 
@@ -71,10 +71,10 @@ This audit executed inside a **remote Linux x86_64 VM**, not on your local macOS
 | Warning | `GradleDependency` (×12 unique) | Correctness | `gradle/libs.versions.toml:5-14` | Newer versions flagged for `core-ktx` (`1.15.0` → `1.20.0`), `lifecycle-*` (`2.8.7` → `2.11.1`), `activity-compose` (`1.9.3` → `1.13.1`), `compose-bom` (`2024.10.01` → `2026.12.00`), `room-*` (`2.6.1` → `2.8.5`), `datastore-preferences` (`1.1.1` → `1.3.0`), `androidx.test.ext:junit` (`1.2.1` → `1.3.0`), `espresso-core` (`3.6.1` → `3.7.0`) |
 
 ### 3.3 Debug APK Verification (`aapt2`, `apkanalyzer`, `apksigner`, `unzip`)
-- **Debug APK:** `/home/antigravity/mrkumarawanish88/SamsungNotes/app/build/outputs/apk/debug/app-debug.apk`
+- **Debug APK:** `app/build/outputs/apk/debug/app-debug.apk`
   - **File size:** `58,242,887` bytes (`56M` on disk)
   - **Estimated download size:** `14,501,644` bytes (~`13.8 MiB`)
-- **AndroidTest APK:** `/home/antigravity/mrkumarawanish88/SamsungNotes/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk` (`2.3M`)
+- **AndroidTest APK:** `app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk` (`2.3M`)
 - **Package Name:** `com.notes.handwriting` (`versionCode = 1`, `versionName = "1.0.0"`)
 - **Label / Launchable Activity:** `Notes` / `com.notes.handwriting.MainActivity`
 - **Supported Android Versions:** `minSdkVersion = 29` (Android 10), `targetSdkVersion = 35`, `compileSdkVersion = 35` (Android 15)

@@ -1,0 +1,77 @@
+name: Bug Report
+description: Report a crash, handwriting/stylus issue, UI glitch, or persistence bug.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for helping improve the app! Please fill out the details below so we can reproduce and fix the issue quickly.
+
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: A clear and concise description of the bug.
+      placeholder: Describe what went wrong...
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Exact steps to trigger the issue.
+      placeholder: |
+        1. Open the app and select Pencil
+        2. Rest palm on screen and write with S Pen
+        3. ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected vs. actual behavior
+      placeholder: What you expected to happen vs. what actually happened.
+    validations:
+      required: true
+
+  - type: input
+    id: device
+    attributes:
+      label: Device model
+      placeholder: e.g., Samsung Galaxy S24 Ultra (SM-S928B), Galaxy Tab S9, Emulator (API 35)
+    validations:
+      required: true
+
+  - type: input
+    id: os_version
+    attributes:
+      label: Android & One UI version
+      placeholder: e.g., Android 15 / One UI 7, Android 17
+    validations:
+      required: true
+
+  - type: dropdown
+    id: input_method
+    attributes:
+      label: Input method involved
+      options:
+        - S Pen (hardware stylus)
+        - Third-party stylus
+        - Finger touch / scrolling
+        - Palm rejection
+        - Toolbar / Notebooks UI
+        - Emulator / Synthetic input
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Screenshots, screen recording, or Logcat output
+      description: Paste any relevant stack trace (`adb logcat -d -s AndroidRuntime:E NotebookRepository:E`) or drag-and-drop screenshots here.
+      render: shell
+    validations:
+      required: false

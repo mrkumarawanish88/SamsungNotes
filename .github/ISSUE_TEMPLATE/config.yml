@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security & Privacy Vulnerability
+    url: https://github.com/mrkumarawanish88/SamsungNotes/security/advisories/new
+    about: Please report security or data-integrity vulnerabilities privately rather than in a public issue.
