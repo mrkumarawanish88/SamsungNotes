@@ -148,7 +148,7 @@ if [[ -z "$EMU_SERIAL" ]]; then
       break
     fi
   done
-  EMU_SERIAL="${EMU_SERIAL:-$("$ADB_BIN" devices | awk '/^emulator-/{print $1; exit}')}"
+  [[ -n "$EMU_SERIAL" ]] || { echo "Could not identify $AVD_NAME"; exit 1; }
 fi
 
 echo "==> Waiting for emulator (${EMU_SERIAL}) boot completion..."
@@ -163,7 +163,7 @@ mkdir -p "$ARTIFACTS_DIR"
 
 echo "==> Installing debug APK..."
 "$ADB_BIN" -s "$EMU_SERIAL" install -r "$APK_PATH"
-"$ADB_BIN" -s "$EMU_SERIAL" logcat -c
+launch_time=$("$ADB_BIN" -s "$EMU_SERIAL" shell date "+%m-%d %H:%M:%S.000" | tr -d '\r')
 echo "==> Launching ${MAIN_ACTIVITY}..."
 "$ADB_BIN" -s "$EMU_SERIAL" shell am start -W -n "$MAIN_ACTIVITY" | tee "${ARTIFACTS_DIR}/launch_timing.txt"
 sleep 2
@@ -175,11 +175,17 @@ sleep 2
 "$ADB_BIN" -s "$EMU_SERIAL" shell dumpsys meminfo "$PACKAGE_NAME" > "${ARTIFACTS_DIR}/meminfo_launch.txt"
 
 # 7. Run instrumentation tests (including synthetic-stylus EmulatorFunctionalTest)
-echo "==> Running connectedDebugAndroidTest on ${EMU_SERIAL}..."
-ANDROID_SERIAL="$EMU_SERIAL" ./gradlew connectedDebugAndroidTest || TEST_EXIT=$?
-TEST_EXIT="${TEST_EXIT:-0}"
-
-"$ADB_BIN" -s "$EMU_SERIAL" logcat -d -s AndroidRuntime:E NotebookRepository:E EmulatorFunctionalTest:I *:W > "${ARTIFACTS_DIR}/logcat_post_tests.txt"
+# Functional tests clear their own notebook and change toolbar preferences.
+./gradlew -PisolatedNotebookTests=true assembleDebug assembleDebugAndroidTest
+"$ADB_BIN" -s "$EMU_SERIAL" install -r "$APK_PATH"
+"$ADB_BIN" -s "$EMU_SERIAL" install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+TEST_EXIT=0
+"$ADB_BIN" -s "$EMU_SERIAL" shell am instrument -w \
+  "${PACKAGE_NAME}.qa.sandbox.test/androidx.test.runner.AndroidJUnitRunner" \
+  > "${ARTIFACTS_DIR}/instrumentation.txt" || TEST_EXIT=1
+grep -Eq '^OK \([0-9]+ tests?\)' "${ARTIFACTS_DIR}/instrumentation.txt" || TEST_EXIT=1
+"$ADB_BIN" -s "$EMU_SERIAL" logcat -d -T "$launch_time" -s AndroidRuntime:E NotebookRepository:E EmulatorFunctionalTest:I > "${ARTIFACTS_DIR}/logcat_post_tests.txt"
+./gradlew assembleDebug
 
 # 8. Re-launch app cleanly and leave emulator open for interactive testing
 "$ADB_BIN" -s "$EMU_SERIAL" shell am start -W -n "$MAIN_ACTIVITY" >/dev/null
@@ -190,6 +196,6 @@ echo ""
 echo "==> Done! Emulator (${EMU_SERIAL} / ${AVD_NAME}) and Android Studio remain running."
 echo "    Debug APK:        ${APK_PATH}"
 echo "    Artifacts:        ${ARTIFACTS_DIR}"
-echo "    AndroidTest HTML: ${PROJECT_DIR}/app/build/reports/androidTests/connected/debug/index.html"
+echo "    Instrumentation results: ${ARTIFACTS_DIR}/instrumentation.txt"
 echo "    Test exit code:   ${TEST_EXIT}"
 exit "$TEST_EXIT"

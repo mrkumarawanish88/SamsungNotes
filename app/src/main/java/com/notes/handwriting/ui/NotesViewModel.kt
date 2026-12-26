@@ -3,7 +3,10 @@ package com.notes.handwriting.ui
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.notes.handwriting.data.local.NotebookEntity
 import com.notes.handwriting.data.local.NotebookRepository
+import com.notes.handwriting.data.local.NotebookSnapshot
+import com.notes.handwriting.data.local.NotebookSummary
 import com.notes.handwriting.data.local.PreferencesRepository
 import com.notes.handwriting.engine.HistoryManager
 import com.notes.handwriting.engine.HistoryOperation
@@ -20,28 +23,29 @@ import kotlinx.coroutines.launch
 
 sealed class CanvasMutation {
     data class ReplaceStrokes(
-        val id: Long = System.nanoTime(),
         val remove: List<Stroke>,
         val add: List<Stroke>,
         val overrideContentHeight: Float? = null,
         val overrideScrollY: Float? = null
     ) : CanvasMutation()
 
-    data class ClearAll(val id: Long = System.nanoTime()) : CanvasMutation()
+    object ClearAll : CanvasMutation()
 }
 
 data class NotesUiState(
     val preferences: UserPreferences = UserPreferences(),
-    val isLoaded: Boolean = false,
-    val initialStrokes: List<Stroke> = emptyList(),
-    val initialContentHeightPx: Float = 0f,
-    val initialScrollOffsetY: Float = 0f,
+    val activeNotebookId: String = Stroke.DEFAULT_NOTEBOOK_ID,
+    val activeNotebookTitle: String = NotebookEntity.DEFAULT_NOTEBOOK_TITLE,
+    val notebooks: List<NotebookSummary> = emptyList(),
+    val showNotebooksDialog: Boolean = false,
+    val showPencilColorBar: Boolean = false,
+    val showEraserActionBar: Boolean = false,
     val canUndo: Boolean = false,
     val canRedo: Boolean = false,
     val isTemporaryEraserActive: Boolean = false,
     val isToolbarTemporarilyExpanded: Boolean = false,
     val showEraseAllConfirmation: Boolean = false,
-    val pendingMutation: CanvasMutation? = null
+    val persistenceError: String? = null
 )
 
 class NotesViewModel(
@@ -54,6 +58,7 @@ class NotesViewModel(
     private val _uiState = MutableStateFlow(NotesUiState())
     val uiState: StateFlow<NotesUiState> = _uiState.asStateFlow()
 
+    private var activeNotebookId: String = Stroke.DEFAULT_NOTEBOOK_ID
     private var latestContentHeightPx: Float = 0f
     private var latestScrollOffsetY: Float = 0f
 
@@ -64,26 +69,178 @@ class NotesViewModel(
             }
         }
         viewModelScope.launch {
-            val snapshot = notebookRepository.loadNotebook(defaultHeightPx = 0f)
-            latestContentHeightPx = snapshot.contentHeightPx
-            latestScrollOffsetY = snapshot.scrollOffsetY
-            _uiState.update {
-                it.copy(
-                    isLoaded = true,
-                    initialStrokes = snapshot.strokes,
-                    initialContentHeightPx = snapshot.contentHeightPx,
-                    initialScrollOffsetY = snapshot.scrollOffsetY
-                )
+            notebookRepository.persistenceErrors.collect { error ->
+                _uiState.update { it.copy(persistenceError = error) }
             }
         }
+    }
+
+    suspend fun loadCanvas(): NotebookSnapshot {
+        val savedId = preferencesRepository.getActiveNotebookId()
+        val existing = notebookRepository.listNotebooks()
+        val targetId = when {
+            existing.any { it.id == savedId } -> savedId
+            existing.isNotEmpty() -> existing.first().id
+            else -> savedId
+        }
+        if (targetId != savedId) {
+            preferencesRepository.setActiveNotebookId(targetId)
+        }
+        val snapshot = notebookRepository.loadNotebook(notebookId = targetId, defaultHeightPx = 0f)
+        applyLoadedSnapshotMetadata(snapshot)
+        refreshNotebookSummaries()
+        return snapshot
+    }
+
+    private fun applyLoadedSnapshotMetadata(snapshot: NotebookSnapshot) {
+        activeNotebookId = snapshot.notebookId
+        latestContentHeightPx = snapshot.contentHeightPx
+        latestScrollOffsetY = snapshot.scrollOffsetY
+        historyManager.clear()
+        _uiState.update {
+            it.copy(
+                activeNotebookId = snapshot.notebookId,
+                activeNotebookTitle = snapshot.title,
+                canUndo = false,
+                canRedo = false
+            )
+        }
+    }
+
+    private suspend fun refreshNotebookSummaries() {
+        val summaries = notebookRepository.listNotebooks()
+        val activeTitle = summaries.firstOrNull { it.id == activeNotebookId }?.title
+            ?: _uiState.value.activeNotebookTitle
+        _uiState.update {
+            it.copy(
+                notebooks = summaries,
+                activeNotebookTitle = activeTitle
+            )
+        }
+    }
+
+    fun openNotebooksDialog() {
+        _uiState.update {
+            it.copy(
+                showNotebooksDialog = true,
+                showPencilColorBar = false,
+                showEraserActionBar = false
+            )
+        }
+        viewModelScope.launch {
+            refreshNotebookSummaries()
+        }
+    }
+
+    fun dismissNotebooksDialog() {
+        _uiState.update { it.copy(showNotebooksDialog = false) }
+    }
+
+    fun dismissInlineToolBars() {
+        _uiState.update {
+            if (it.showPencilColorBar || it.showEraserActionBar) {
+                it.copy(showPencilColorBar = false, showEraserActionBar = false)
+            } else {
+                it
+            }
+        }
+    }
+
+    fun dismissPersistenceError() {
+        notebookRepository.clearPersistenceError()
+    }
+
+    suspend fun switchNotebook(
+        targetNotebookId: String,
+        currentScrollOffsetY: Float,
+        currentContentHeightPx: Float
+    ): NotebookSnapshot? {
+        _uiState.update { it.copy(showNotebooksDialog = false) }
+        if (targetNotebookId == activeNotebookId) return null
+
+        notebookRepository.saveViewportStateAsync(
+            notebookId = activeNotebookId,
+            contentHeightPx = currentContentHeightPx,
+            scrollOffsetY = currentScrollOffsetY
+        )
+        preferencesRepository.setActiveNotebookId(targetNotebookId)
+        val snapshot = notebookRepository.loadNotebook(notebookId = targetNotebookId, defaultHeightPx = 0f)
+        applyLoadedSnapshotMetadata(snapshot)
+        refreshNotebookSummaries()
+        return snapshot
+    }
+
+    suspend fun createNewNotebook(
+        title: String? = null,
+        currentScrollOffsetY: Float,
+        currentContentHeightPx: Float
+    ): NotebookSnapshot {
+        _uiState.update { it.copy(showNotebooksDialog = false) }
+        notebookRepository.saveViewportStateAsync(
+            notebookId = activeNotebookId,
+            contentHeightPx = currentContentHeightPx,
+            scrollOffsetY = currentScrollOffsetY
+        )
+        val created = notebookRepository.createNotebook(title)
+        preferencesRepository.setActiveNotebookId(created.id)
+        val snapshot = NotebookSnapshot(
+            notebookId = created.id,
+            title = created.title,
+            contentHeightPx = created.contentHeightPx,
+            scrollOffsetY = created.scrollOffsetY,
+            strokes = emptyList()
+        )
+        applyLoadedSnapshotMetadata(snapshot)
+        refreshNotebookSummaries()
+        return snapshot
+    }
+
+    fun renameNotebook(notebookId: String, newTitle: String) {
+        viewModelScope.launch {
+            notebookRepository.renameNotebook(notebookId, newTitle)
+            refreshNotebookSummaries()
+        }
+    }
+
+    suspend fun deleteNotebook(notebookId: String): NotebookSnapshot? {
+        notebookRepository.deleteNotebook(notebookId)
+        val remaining = notebookRepository.listNotebooks()
+        if (notebookId != activeNotebookId) {
+            _uiState.update { it.copy(notebooks = remaining) }
+            return null
+        }
+
+        val nextSnapshot = if (remaining.isNotEmpty()) {
+            val nextId = remaining.first().id
+            preferencesRepository.setActiveNotebookId(nextId)
+            notebookRepository.loadNotebook(notebookId = nextId, defaultHeightPx = 0f)
+        } else {
+            val created = notebookRepository.createNotebook(NotebookEntity.DEFAULT_NOTEBOOK_TITLE)
+            preferencesRepository.setActiveNotebookId(created.id)
+            NotebookSnapshot(
+                notebookId = created.id,
+                title = created.title,
+                contentHeightPx = created.contentHeightPx,
+                scrollOffsetY = created.scrollOffsetY,
+                strokes = emptyList()
+            )
+        }
+        applyLoadedSnapshotMetadata(nextSnapshot)
+        refreshNotebookSummaries()
+        return nextSnapshot
     }
 
     override fun onStrokeCommitted(stroke: Stroke, contentHeightPx: Float, scrollOffsetY: Float) {
         latestContentHeightPx = contentHeightPx
         latestScrollOffsetY = scrollOffsetY
-        historyManager.push(HistoryOperation.AddStroke(stroke))
+        val scopedStroke = if (stroke.notebookId == activeNotebookId) {
+            stroke
+        } else {
+            stroke.copy(notebookId = activeNotebookId)
+        }
+        historyManager.push(HistoryOperation.AddStroke(scopedStroke))
         updateHistoryFlags()
-        notebookRepository.saveStrokeAsync(stroke, contentHeightPx, scrollOffsetY)
+        notebookRepository.saveStrokeAsync(scopedStroke, contentHeightPx, scrollOffsetY)
     }
 
     override fun onStrokesErased(removed: List<Stroke>, contentHeightPx: Float, scrollOffsetY: Float) {
@@ -95,6 +252,7 @@ class NotesViewModel(
         notebookRepository.replaceStrokesAsync(
             deleteIds = removed.map { it.id },
             insertStrokes = emptyList(),
+            notebookId = activeNotebookId,
             contentHeightPx = contentHeightPx,
             scrollOffsetY = scrollOffsetY
         )
@@ -114,6 +272,7 @@ class NotesViewModel(
         notebookRepository.replaceStrokesAsync(
             deleteIds = removedOriginal.map { it.id },
             insertStrokes = addedSplit,
+            notebookId = activeNotebookId,
             contentHeightPx = contentHeightPx,
             scrollOffsetY = scrollOffsetY
         )
@@ -123,6 +282,7 @@ class NotesViewModel(
         latestScrollOffsetY = scrollOffsetY
         latestContentHeightPx = contentHeightPx
         notebookRepository.saveViewportStateAsync(
+            notebookId = activeNotebookId,
             contentHeightPx = contentHeightPx,
             scrollOffsetY = scrollOffsetY
         )
@@ -134,8 +294,14 @@ class NotesViewModel(
 
     override fun onCanvasTappedWhileUnpinned() {
         _uiState.update {
-            if (!it.preferences.isToolbarPinned && it.isToolbarTemporarilyExpanded) {
-                it.copy(isToolbarTemporarilyExpanded = false)
+            val shouldCollapseToolbar = !it.preferences.isToolbarPinned && it.isToolbarTemporarilyExpanded
+            val shouldCloseBars = it.showPencilColorBar || it.showEraserActionBar
+            if (shouldCollapseToolbar || shouldCloseBars) {
+                it.copy(
+                    isToolbarTemporarilyExpanded = if (shouldCollapseToolbar) false else it.isToolbarTemporarilyExpanded,
+                    showPencilColorBar = false,
+                    showEraserActionBar = false
+                )
             } else {
                 it
             }
@@ -143,14 +309,43 @@ class NotesViewModel(
     }
 
     fun selectPencil() {
+        _uiState.update {
+            val wasPencil = it.preferences.activeTool == ActiveTool.PENCIL
+            val nextShowColorBar = if (wasPencil) !it.showPencilColorBar else true
+            it.copy(
+                preferences = it.preferences.copy(activeTool = ActiveTool.PENCIL),
+                showPencilColorBar = nextShowColorBar,
+                showEraserActionBar = false
+            )
+        }
         viewModelScope.launch { preferencesRepository.setActiveTool(ActiveTool.PENCIL) }
     }
 
     fun selectEraser() {
+        _uiState.update {
+            val wasEraser = it.preferences.activeTool == ActiveTool.ERASER
+            val nextShowEraserBar = if (wasEraser) !it.showEraserActionBar else true
+            it.copy(
+                preferences = it.preferences.copy(activeTool = ActiveTool.ERASER),
+                showPencilColorBar = false,
+                showEraserActionBar = nextShowEraserBar
+            )
+        }
         viewModelScope.launch { preferencesRepository.setActiveTool(ActiveTool.ERASER) }
     }
 
     fun selectPencilColor(colorArgb: Int, isCustom: Boolean = false) {
+        _uiState.update {
+            it.copy(
+                preferences = it.preferences.copy(
+                    pencilColorArgb = colorArgb,
+                    customColorArgb = if (isCustom) colorArgb else it.preferences.customColorArgb,
+                    activeTool = ActiveTool.PENCIL
+                ),
+                showPencilColorBar = false,
+                showEraserActionBar = false
+            )
+        }
         viewModelScope.launch {
             preferencesRepository.setPencilColor(colorArgb, isCustom)
             preferencesRepository.setActiveTool(ActiveTool.PENCIL)
@@ -158,6 +353,16 @@ class NotesViewModel(
     }
 
     fun selectPencilWidth(widthPx: Float) {
+        _uiState.update {
+            it.copy(
+                preferences = it.preferences.copy(
+                    pencilWidthPx = widthPx,
+                    activeTool = ActiveTool.PENCIL
+                ),
+                showPencilColorBar = false,
+                showEraserActionBar = false
+            )
+        }
         viewModelScope.launch {
             preferencesRepository.setPencilWidth(widthPx)
             preferencesRepository.setActiveTool(ActiveTool.PENCIL)
@@ -165,16 +370,28 @@ class NotesViewModel(
     }
 
     fun selectEraserMode(mode: EraserMode) {
+        _uiState.update {
+            it.copy(
+                preferences = it.preferences.copy(eraserMode = mode),
+                showPencilColorBar = false,
+                showEraserActionBar = false
+            )
+        }
         viewModelScope.launch {
             preferencesRepository.setEraserMode(mode)
-            preferencesRepository.setActiveTool(ActiveTool.ERASER)
         }
     }
 
     fun selectEraserRadius(radiusPx: Float) {
+        _uiState.update {
+            it.copy(
+                preferences = it.preferences.copy(eraserRadiusPx = radiusPx),
+                showPencilColorBar = false,
+                showEraserActionBar = false
+            )
+        }
         viewModelScope.launch {
             preferencesRepository.setEraserRadius(radiusPx)
-            preferencesRepository.setActiveTool(ActiveTool.ERASER)
         }
     }
 
@@ -185,7 +402,12 @@ class NotesViewModel(
             preferencesRepository.setToolbarPinned(nextPinned)
         }
         _uiState.update {
-            it.copy(isToolbarTemporarilyExpanded = !nextPinned && false)
+            it.copy(
+                preferences = it.preferences.copy(isToolbarPinned = nextPinned),
+                isToolbarTemporarilyExpanded = false,
+                showPencilColorBar = false,
+                showEraserActionBar = false
+            )
         }
     }
 
@@ -193,13 +415,14 @@ class NotesViewModel(
         _uiState.update { it.copy(isToolbarTemporarilyExpanded = true) }
     }
 
-    fun undo() {
-        val op = historyManager.popUndo() ?: return
+    fun undo(): CanvasMutation? {
+        val op = historyManager.popUndo() ?: return null
         val mutation = when (op) {
             is HistoryOperation.AddStroke -> {
                 notebookRepository.replaceStrokesAsync(
                     deleteIds = listOf(op.stroke.id),
                     insertStrokes = emptyList(),
+                    notebookId = activeNotebookId,
                     contentHeightPx = latestContentHeightPx,
                     scrollOffsetY = latestScrollOffsetY
                 )
@@ -209,6 +432,7 @@ class NotesViewModel(
                 notebookRepository.replaceStrokesAsync(
                     deleteIds = emptyList(),
                     insertStrokes = op.removed,
+                    notebookId = activeNotebookId,
                     contentHeightPx = latestContentHeightPx,
                     scrollOffsetY = latestScrollOffsetY
                 )
@@ -218,6 +442,7 @@ class NotesViewModel(
                 notebookRepository.replaceStrokesAsync(
                     deleteIds = op.added.map { it.id },
                     insertStrokes = op.removed,
+                    notebookId = activeNotebookId,
                     contentHeightPx = latestContentHeightPx,
                     scrollOffsetY = latestScrollOffsetY
                 )
@@ -229,6 +454,7 @@ class NotesViewModel(
                 notebookRepository.replaceStrokesAsync(
                     deleteIds = emptyList(),
                     insertStrokes = op.removed,
+                    notebookId = activeNotebookId,
                     contentHeightPx = op.previousContentHeightPx,
                     scrollOffsetY = op.previousScrollOffsetY
                 )
@@ -240,17 +466,12 @@ class NotesViewModel(
                 )
             }
         }
-        _uiState.update {
-            it.copy(
-                canUndo = historyManager.canUndo,
-                canRedo = historyManager.canRedo,
-                pendingMutation = mutation
-            )
-        }
+        updateHistoryFlags()
+        return mutation
     }
 
-    fun redo() {
-        val op = historyManager.popRedo() ?: return
+    fun redo(): CanvasMutation? {
+        val op = historyManager.popRedo() ?: return null
         val mutation = when (op) {
             is HistoryOperation.AddStroke -> {
                 notebookRepository.saveStrokeAsync(op.stroke, latestContentHeightPx, latestScrollOffsetY)
@@ -260,6 +481,7 @@ class NotesViewModel(
                 notebookRepository.replaceStrokesAsync(
                     deleteIds = op.removed.map { it.id },
                     insertStrokes = emptyList(),
+                    notebookId = activeNotebookId,
                     contentHeightPx = latestContentHeightPx,
                     scrollOffsetY = latestScrollOffsetY
                 )
@@ -269,6 +491,7 @@ class NotesViewModel(
                 notebookRepository.replaceStrokesAsync(
                     deleteIds = op.removed.map { it.id },
                     insertStrokes = op.added,
+                    notebookId = activeNotebookId,
                     contentHeightPx = latestContentHeightPx,
                     scrollOffsetY = latestScrollOffsetY
                 )
@@ -276,57 +499,61 @@ class NotesViewModel(
             }
             is HistoryOperation.EraseAll -> {
                 latestScrollOffsetY = 0f
-                notebookRepository.deleteAllStrokesAsync(contentHeightPx = 0f)
-                CanvasMutation.ClearAll()
+                notebookRepository.deleteAllStrokesAsync(
+                    notebookId = activeNotebookId,
+                    contentHeightPx = 0f
+                )
+                CanvasMutation.ClearAll
             }
         }
-        _uiState.update {
-            it.copy(
-                canUndo = historyManager.canUndo,
-                canRedo = historyManager.canRedo,
-                pendingMutation = mutation
-            )
-        }
+        updateHistoryFlags()
+        return mutation
     }
 
     fun requestEraseAll() {
-        _uiState.update { it.copy(showEraseAllConfirmation = true) }
+        _uiState.update {
+            it.copy(
+                showEraseAllConfirmation = true,
+                showPencilColorBar = false,
+                showEraserActionBar = false
+            )
+        }
     }
 
     fun dismissEraseAll() {
         _uiState.update { it.copy(showEraseAllConfirmation = false) }
     }
 
-    fun confirmEraseAll(currentStrokes: List<Stroke>, contentHeightPx: Float, scrollOffsetY: Float) {
-        if (currentStrokes.isNotEmpty()) {
-            historyManager.push(
-                HistoryOperation.EraseAll(
-                    removed = currentStrokes,
-                    previousContentHeightPx = contentHeightPx,
-                    previousScrollOffsetY = scrollOffsetY
-                )
-            )
-        }
+    fun confirmEraseAll() {
+        // Complete reset as a fresh notebook while preserving the notebook's existing title
+        historyManager.clear()
+        latestContentHeightPx = 0f
         latestScrollOffsetY = 0f
-        notebookRepository.deleteAllStrokesAsync(contentHeightPx = 0f)
+        notebookRepository.deleteAllStrokesAsync(
+            notebookId = activeNotebookId,
+            contentHeightPx = 0f
+        )
+        viewModelScope.launch {
+            preferencesRepository.setActiveTool(ActiveTool.PENCIL)
+            refreshNotebookSummaries()
+        }
         _uiState.update {
             it.copy(
+                preferences = it.preferences.copy(activeTool = ActiveTool.PENCIL),
                 showEraseAllConfirmation = false,
-                canUndo = historyManager.canUndo,
-                canRedo = historyManager.canRedo,
-                pendingMutation = CanvasMutation.ClearAll()
+                showPencilColorBar = false,
+                showEraserActionBar = false,
+                canUndo = false,
+                canRedo = false
             )
         }
-    }
-
-    fun consumePendingMutation() {
-        _uiState.update { it.copy(pendingMutation = null) }
     }
 
     fun persistViewportOnPause(scrollOffsetY: Float, contentHeightPx: Float) {
         latestScrollOffsetY = scrollOffsetY
         latestContentHeightPx = contentHeightPx
         notebookRepository.saveViewportStateAsync(
+            notebookId = activeNotebookId,
             contentHeightPx = contentHeightPx,
             scrollOffsetY = scrollOffsetY
         )

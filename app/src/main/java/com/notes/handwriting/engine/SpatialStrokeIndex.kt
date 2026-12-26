@@ -52,6 +52,8 @@ class SpatialStrokeIndex(
         bands.clear()
     }
 
+    fun getById(strokeId: String): Stroke? = strokesById[strokeId]
+
     fun queryRange(topY: Float, bottomY: Float): List<Stroke> {
         if (strokesById.isEmpty() || bottomY < topY) return emptyList()
         val startBand = bandForY(topY)

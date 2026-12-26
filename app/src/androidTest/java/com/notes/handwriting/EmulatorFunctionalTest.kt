@@ -17,12 +17,13 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.test.espresso.Espresso
+import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.notes.handwriting.ui.canvas.HandwritingView
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -40,6 +41,15 @@ class EmulatorFunctionalTest {
 
     @get:Rule
     val composeRule = createAndroidComposeRule<MainActivity>()
+
+    @Before
+    fun waitForNotebookToOpen() {
+        composeRule.waitUntil(5000L) {
+            listOf("compact_top_toolbar", "toolbar_expand_arrow").any {
+                composeRule.onAllNodesWithTag(it).fetchSemanticsNodes().isNotEmpty()
+            }
+        }
+    }
 
     @Test
     fun launchDisplaysFullScreenWhiteCanvasAndCompactToolbar() {
@@ -120,8 +130,11 @@ class EmulatorFunctionalTest {
     fun toolbarColorThicknessAndEraserPopoversWork() {
         ensureCleanCanvasOnPencil()
 
-        // Color selector + custom HSV color picker
-        clickToolbarItem("tool_color")
+        // Pencil button opens inline color bar; custom HSV color picker works
+        if (composeRule.onAllNodesWithTag("pencil_color_bar").fetchSemanticsNodes().isEmpty()) {
+            clickToolbarItem("tool_pencil")
+        }
+        composeRule.onNodeWithTag("pencil_color_bar").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("Custom color").assertIsDisplayed().performClick()
         composeRule.onNodeWithText("Apply").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
@@ -143,23 +156,56 @@ class EmulatorFunctionalTest {
             stroke.colorArgb
         )
 
+        // Tapping Pencil opens color bar, and writing directly dismisses it without losing the stroke
+        clickToolbarItem("tool_pencil")
+        composeRule.onNodeWithTag("pencil_color_bar").assertIsDisplayed()
+        dispatchSyntheticStylusStroke(
+            view = view,
+            points = listOf(Pair(view.width * 0.2f, y + 60f), Pair(view.width * 0.5f, y + 60f)),
+            pressures = listOf(0.6f, 0.6f),
+            tilt = 0f
+        )
+        composeRule.waitForIdle()
+        assertEquals(2, view.currentStrokesSnapshot().size)
+        assertTrue(
+            "Color bar should auto-dismiss when user starts writing directly",
+            composeRule.onAllNodesWithTag("pencil_color_bar").fetchSemanticsNodes().isEmpty()
+        )
+        // Undo the extra stroke so downstream stroke count assertions stay consistent
+        clickToolbarItem("tool_undo")
+        composeRule.waitForIdle()
+
         // Pencil thickness popover
         clickToolbarItem("tool_pencil_thickness")
         composeRule.onNodeWithText("Size:", substring = true).assertIsDisplayed()
-        Espresso.pressBack()
+        composeRule.onNodeWithContentDescription("Pen width Extra Thick").performClick()
         composeRule.waitForIdle()
+        val sampleY = y + 200f
+        dispatchSyntheticStylusStroke(view, listOf(200f to sampleY, 400f to sampleY), listOf(0.6f, 0.6f))
+        assertEquals(18f, view.currentStrokesSnapshot().last().baseWidthPx, 0.01f)
 
-        // Eraser mode popover
+        // Merged eraser settings popover (radius + mode)
         clickToolbarItem("tool_eraser_mode")
+        composeRule.onNodeWithText("Radius:", substring = true).assertIsDisplayed()
         composeRule.onNodeWithText("Stroke eraser").assertIsDisplayed()
         composeRule.onNodeWithText("Partial eraser").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
 
-        // Eraser thickness popover
-        clickToolbarItem("tool_eraser_thickness")
+        // Eraser radius presets inside the same merged eraser settings popover
+        clickToolbarItem("tool_eraser_mode")
         composeRule.onNodeWithText("Radius:", substring = true).assertIsDisplayed()
-        Espresso.pressBack()
+        composeRule.onNodeWithContentDescription("Eraser radius Small").performClick()
         composeRule.waitForIdle()
+        clickToolbarItem("tool_eraser")
+        val strokeToErase = view.currentStrokesSnapshot().last()
+        val point = 300f to (sampleY + 50f)
+        dispatchSyntheticStylusStroke(view, listOf(point, point), listOf(0.6f, 0.6f))
+        assertEquals(2, view.currentStrokesSnapshot().size)
+        clickToolbarItem("tool_eraser_mode")
+        composeRule.onNodeWithContentDescription("Eraser radius Extra Large").performClick()
+        composeRule.waitForIdle()
+        dispatchSyntheticStylusStroke(view, listOf(point, point), listOf(0.6f, 0.6f))
+        assertTrue(view.currentStrokesSnapshot().none { it.id == strokeToErase.id })
 
         // Reset back to default pencil tool for downstream tests
         clickToolbarItem("tool_pencil")
@@ -276,24 +322,23 @@ class EmulatorFunctionalTest {
         composeRule.waitForIdle()
         assertEquals(2, view.currentStrokesSnapshot().size)
 
-        // Erase All -> Cancel keeps strokes
-        clickToolbarItem("tool_erase_all")
-        composeRule.onNodeWithText("Clear notebook?").assertIsDisplayed()
+        // Erase All (via Eraser menu) -> Cancel keeps strokes
+        openEraseAllFromEraserMenu()
+        composeRule.onNodeWithText("Clear", substring = true).assertIsDisplayed()
         composeRule.onNodeWithText("Cancel").performClick()
         composeRule.waitForIdle()
         assertEquals(2, view.currentStrokesSnapshot().size)
 
-        // Erase All -> Confirm clears and resets scroll
-        clickToolbarItem("tool_erase_all")
+        // Erase All -> Confirm completely resets notebook like a new note (scroll=0, strokes=0, history cleared)
+        openEraseAllFromEraserMenu()
         composeRule.onNodeWithText("Erase all").performClick()
         composeRule.waitForIdle()
         assertEquals(0, view.currentStrokesSnapshot().size)
         assertEquals(0f, view.scrollOffsetY, 0.5f)
-
-        // Undo restores cleared strokes
+        // Undo stays disabled after full reset (behaves like a fresh notebook)
         clickToolbarItem("tool_undo")
         composeRule.waitForIdle()
-        assertEquals(2, view.currentStrokesSnapshot().size)
+        assertEquals(0, view.currentStrokesSnapshot().size)
     }
 
     @Test
@@ -434,6 +479,80 @@ class EmulatorFunctionalTest {
         assertTrue("Canvas height should exceed view height after bottom strokes", view.contentHeightPx >= view.height)
     }
 
+    @Test
+    fun multiNotebookCreateSwitchAndPersistAcrossRecreate() {
+        ensureCleanCanvasOnPencil()
+        val view = getHandwritingView()
+        val y1 = view.height * 0.30f
+
+        // Draw 1 stroke on initial notebook
+        dispatchSyntheticStylusStroke(
+            view,
+            listOf(Pair(view.width * 0.2f, y1), Pair(view.width * 0.7f, y1)),
+            listOf(0.6f, 0.6f)
+        )
+        composeRule.waitForIdle()
+        assertEquals(1, view.currentStrokesSnapshot().size)
+
+        // Open Notebooks picker and create a new notebook
+        clickToolbarItem("tool_notebooks")
+        composeRule.onNodeWithTag("notebooks_create_new").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("new_notebook_title_input").performTextInput("Meeting Notes")
+        composeRule.onNodeWithTag("confirm_create_notebook").performClick()
+        composeRule.waitUntil(5000L) {
+            getHandwritingView().currentStrokesSnapshot().isEmpty()
+        }
+
+        // Draw 2 strokes in the new notebook
+        val y2 = view.height * 0.42f
+        dispatchSyntheticStylusStroke(
+            view,
+            listOf(Pair(view.width * 0.2f, y1), Pair(view.width * 0.6f, y1)),
+            listOf(0.5f, 0.5f)
+        )
+        dispatchSyntheticStylusStroke(
+            view,
+            listOf(Pair(view.width * 0.2f, y2), Pair(view.width * 0.6f, y2)),
+            listOf(0.7f, 0.7f)
+        )
+        composeRule.waitForIdle()
+        assertEquals(2, view.currentStrokesSnapshot().size)
+
+        // Switch back to Quick Note and verify its 1 stroke is preserved
+        clickToolbarItem("tool_notebooks")
+        composeRule.onNodeWithText("Quick Note").assertIsDisplayed().performClick()
+        composeRule.waitUntil(5000L) {
+            getHandwritingView().currentStrokesSnapshot().size == 1
+        }
+        assertEquals(1, getHandwritingView().currentStrokesSnapshot().size)
+
+        // Switch back to Meeting Notes and recreate activity -> should reopen Meeting Notes
+        clickToolbarItem("tool_notebooks")
+        composeRule.onNodeWithText("Meeting Notes").assertIsDisplayed().performClick()
+        composeRule.waitUntil(5000L) {
+            getHandwritingView().currentStrokesSnapshot().size == 2
+        }
+
+        SystemClock.sleep(500L)
+        composeRule.activityRule.scenario.recreate()
+        composeRule.waitForIdle()
+        composeRule.waitUntil(5000L) {
+            getHandwritingView().currentStrokesSnapshot().size == 2
+        }
+        assertEquals(2, getHandwritingView().currentStrokesSnapshot().size)
+
+        // Erase all on "Meeting Notes" resets strokes & scroll completely while preserving title "Meeting Notes"
+        openEraseAllFromEraserMenu()
+        composeRule.onNodeWithText("Clear \"Meeting Notes\"?").assertIsDisplayed()
+        composeRule.onNodeWithText("Erase all").performClick()
+        composeRule.waitForIdle()
+        assertEquals(0, getHandwritingView().currentStrokesSnapshot().size)
+        clickToolbarItem("tool_notebooks")
+        composeRule.onNodeWithText("Meeting Notes").assertIsDisplayed()
+        composeRule.onNodeWithText("Close").performClick()
+        composeRule.waitForIdle()
+    }
+
     private fun getHandwritingView(): HandwritingView {
         var found: HandwritingView? = null
         composeRule.activityRule.scenario.onActivity { activity ->
@@ -469,12 +588,21 @@ class EmulatorFunctionalTest {
         }
     }
 
+    private fun openEraseAllFromEraserMenu() {
+        ensureToolbarExpandedAndPinned()
+        if (composeRule.onAllNodesWithTag("tool_erase_all").fetchSemanticsNodes().isEmpty()) {
+            composeRule.onNodeWithTag("tool_eraser").performScrollTo().performClick()
+            composeRule.waitForIdle()
+        }
+        composeRule.onNodeWithTag("tool_erase_all").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+    }
+
     private fun ensureCleanCanvasOnPencil() {
         ensureToolbarExpandedAndPinned()
         val view = getHandwritingView()
         if (view.currentStrokesSnapshot().isNotEmpty()) {
-            composeRule.onNodeWithTag("tool_erase_all").performScrollTo().performClick()
-            composeRule.waitForIdle()
+            openEraseAllFromEraserMenu()
             composeRule.onNodeWithText("Erase all").performClick()
             composeRule.waitForIdle()
         }

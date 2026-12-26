@@ -14,8 +14,10 @@ import com.notes.handwriting.model.EraserMode
 import com.notes.handwriting.model.EraserThicknessPreset
 import com.notes.handwriting.model.PencilColorPreset
 import com.notes.handwriting.model.PencilThicknessPreset
+import com.notes.handwriting.model.Stroke
 import com.notes.handwriting.model.UserPreferences
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "handwriting_prefs")
@@ -30,6 +32,7 @@ class PreferencesRepository(private val context: Context) {
         val ERASER_MODE = stringPreferencesKey("eraser_mode")
         val ERASER_RADIUS = floatPreferencesKey("eraser_radius")
         val TOOLBAR_PINNED = booleanPreferencesKey("toolbar_pinned")
+        val ACTIVE_NOTEBOOK_ID = stringPreferencesKey("active_notebook_id")
     }
 
     val preferencesFlow: Flow<UserPreferences> = context.dataStore.data.map { prefs ->
@@ -42,8 +45,17 @@ class PreferencesRepository(private val context: Context) {
             eraserMode = prefs[Keys.ERASER_MODE]?.let { runCatching { EraserMode.valueOf(it) }.getOrNull() }
                 ?: EraserMode.STROKE,
             eraserRadiusPx = prefs[Keys.ERASER_RADIUS] ?: EraserThicknessPreset.MEDIUM.radiusPx,
-            isToolbarPinned = prefs[Keys.TOOLBAR_PINNED] ?: true
+            isToolbarPinned = prefs[Keys.TOOLBAR_PINNED] ?: true,
+            activeNotebookId = prefs[Keys.ACTIVE_NOTEBOOK_ID] ?: Stroke.DEFAULT_NOTEBOOK_ID
         )
+    }
+
+    suspend fun getActiveNotebookId(): String {
+        return context.dataStore.data.first()[Keys.ACTIVE_NOTEBOOK_ID] ?: Stroke.DEFAULT_NOTEBOOK_ID
+    }
+
+    suspend fun setActiveNotebookId(notebookId: String) {
+        context.dataStore.edit { it[Keys.ACTIVE_NOTEBOOK_ID] = notebookId }
     }
 
     suspend fun setActiveTool(tool: ActiveTool) {

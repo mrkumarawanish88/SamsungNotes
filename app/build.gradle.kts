@@ -29,6 +29,9 @@ android {
             )
         }
         debug {
+            if (providers.gradleProperty("isolatedNotebookTests").orNull == "true") {
+                applicationIdSuffix = ".qa.sandbox"
+            }
             isMinifyEnabled = false
         }
     }

@@ -10,7 +10,23 @@ data class NotebookEntity(
     val id: String = Stroke.DEFAULT_NOTEBOOK_ID,
     val contentHeightPx: Float,
     val scrollOffsetY: Float,
-    val updatedAt: Long
+    val updatedAt: Long,
+    val title: String = DEFAULT_NOTEBOOK_TITLE,
+    val createdAt: Long = updatedAt
+) {
+    companion object {
+        const val DEFAULT_NOTEBOOK_TITLE = "Quick Note"
+    }
+}
+
+data class NotebookSummary(
+    val id: String,
+    val title: String,
+    val contentHeightPx: Float,
+    val scrollOffsetY: Float,
+    val createdAt: Long,
+    val updatedAt: Long,
+    val strokeCount: Int
 )
 
 @Entity(
@@ -55,6 +71,10 @@ data class StrokeEntity(
             notebookId == other.notebookId &&
             colorArgb == other.colorArgb &&
             baseWidthPx == other.baseWidthPx &&
+            minX == other.minX &&
+            minY == other.minY &&
+            maxX == other.maxX &&
+            maxY == other.maxY &&
             createdAt == other.createdAt &&
             pointsBlob.contentEquals(other.pointsBlob)
     }
@@ -64,6 +84,11 @@ data class StrokeEntity(
         result = 31 * result + notebookId.hashCode()
         result = 31 * result + colorArgb
         result = 31 * result + baseWidthPx.hashCode()
+        result = 31 * result + minX.hashCode()
+        result = 31 * result + minY.hashCode()
+        result = 31 * result + maxX.hashCode()
+        result = 31 * result + maxY.hashCode()
+        result = 31 * result + createdAt.hashCode()
         result = 31 * result + pointsBlob.contentHashCode()
         return result
     }

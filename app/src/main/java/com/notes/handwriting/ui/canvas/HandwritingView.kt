@@ -51,6 +51,7 @@ class HandwritingView @JvmOverloads constructor(
     private val renderer = StrokeRenderer()
     private val tileCache = TileBitmapCache(bandHeightPx = 1024, maxCachedBands = 8)
 
+    private var currentNotebookId: String = Stroke.DEFAULT_NOTEBOOK_ID
     private var activeTool: ActiveTool = ActiveTool.PENCIL
     private var pencilColorArgb: Int = 0xFF111111.toInt()
     private var pencilWidthPx: Float = 4.5f
@@ -76,7 +77,8 @@ class HandwritingView @JvmOverloads constructor(
     private val gesturePartialCurrentIds = HashSet<String>()
 
     // Stylus / hover / palm rejection state
-    private var isStylusDown = false
+    private var activeStylusId = MotionEvent.INVALID_POINTER_ID
+    private val isStylusDown get() = activeStylusId != MotionEvent.INVALID_POINTER_ID
     private var isStylusHovering = false
     private var lastStylusEventTimeMs = 0L
     private var hoverViewX = -1f
@@ -119,6 +121,14 @@ class HandwritingView @JvmOverloads constructor(
         eraserMode: EraserMode,
         eraserRadiusPx: Float
     ) {
+        if (this.activeTool == activeTool &&
+            this.pencilColorArgb == pencilColorArgb &&
+            this.pencilWidthPx == pencilWidthPx &&
+            this.eraserMode == eraserMode &&
+            this.eraserRadiusPx == eraserRadiusPx
+        ) {
+            return
+        }
         this.activeTool = activeTool
         this.pencilColorArgb = pencilColorArgb
         this.pencilWidthPx = pencilWidthPx
@@ -130,8 +140,21 @@ class HandwritingView @JvmOverloads constructor(
     fun loadNotebookState(
         strokes: List<Stroke>,
         savedContentHeightPx: Float,
-        savedScrollOffsetY: Float
+        savedScrollOffsetY: Float,
+        notebookId: String = Stroke.DEFAULT_NOTEBOOK_ID
     ) {
+        scroller.abortAnimation()
+        isDrawingStroke = false
+        isErasingGesture = false
+        activeRawPoints.clear()
+        gestureErasedStrokes.clear()
+        gesturePartialOriginalMap.clear()
+        gesturePartialCurrentIds.clear()
+        activeStylusId = MotionEvent.INVALID_POINTER_ID
+        activeFingerPointerId = MotionEvent.INVALID_POINTER_ID
+        isFingerScrolling = false
+
+        currentNotebookId = notebookId
         spatialIndex.clear()
         spatialIndex.addAll(strokes)
         tileCache.invalidateAll()
@@ -141,6 +164,15 @@ class HandwritingView @JvmOverloads constructor(
         contentHeightPx = max(minHeight, max(savedContentHeightPx, maxStrokeY + minHeight * 0.5f))
         scrollOffsetY = savedScrollOffsetY.coerceIn(0f, max(0f, contentHeightPx - minHeight))
         invalidate()
+    }
+
+    fun commitActiveStrokeIfAny() {
+        if (isErasingGesture) {
+            commitEraserGesture()
+            invalidate()
+        } else if (isDrawingStroke) {
+            commitPencilStroke()
+        }
     }
 
     fun applyExternalStrokesReplaced(
@@ -289,13 +321,44 @@ class HandwritingView @JvmOverloads constructor(
         return true
     }
 
+    override fun onGenericMotionEvent(event: MotionEvent): Boolean {
+        val toolType = event.getToolType(0)
+        if (toolType == MotionEvent.TOOL_TYPE_STYLUS || toolType == MotionEvent.TOOL_TYPE_ERASER) {
+            val action = event.actionMasked
+            if (action == MotionEvent.ACTION_BUTTON_PRESS || action == MotionEvent.ACTION_BUTTON_RELEASE) {
+                lastStylusEventTimeMs = SystemClock.uptimeMillis()
+                val sideButtonHeld = isStylusSideButtonHeld(event) || toolType == MotionEvent.TOOL_TYPE_ERASER
+                updateTemporaryEraserState(sideButtonHeld && activeTool != ActiveTool.ERASER)
+                invalidate()
+                return true
+            }
+        }
+        return super.onGenericMotionEvent(event)
+    }
+
+    override fun performClick(): Boolean {
+        super.performClick()
+        return true
+    }
+
     override fun onTouchEvent(event: MotionEvent): Boolean {
         val action = event.actionMasked
         val pointerIndex = event.actionIndex
         val toolType = event.getToolType(pointerIndex)
 
-        if (toolType == MotionEvent.TOOL_TYPE_STYLUS || toolType == MotionEvent.TOOL_TYPE_ERASER) {
-            return handleStylusEvent(event, toolType)
+        if (isStylusDown) {
+            val index = event.findPointerIndex(activeStylusId)
+            if (index < 0) return true
+            // A finger may enter or leave while the pen is still writing.
+            if ((action == MotionEvent.ACTION_POINTER_DOWN || action == MotionEvent.ACTION_POINTER_UP) &&
+                pointerIndex != index) return true
+            return handleStylusEvent(event, index)
+        }
+
+        if ((action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN) &&
+            (toolType == MotionEvent.TOOL_TYPE_STYLUS || toolType == MotionEvent.TOOL_TYPE_ERASER)) {
+            activeStylusId = event.getPointerId(pointerIndex)
+            return handleStylusEvent(event, pointerIndex)
         }
 
         if (toolType == MotionEvent.TOOL_TYPE_FINGER) {
@@ -306,44 +369,43 @@ class HandwritingView @JvmOverloads constructor(
         return false
     }
 
-    private fun handleStylusEvent(event: MotionEvent, toolType: Int): Boolean {
+    private fun handleStylusEvent(event: MotionEvent, index: Int): Boolean {
         lastStylusEventTimeMs = SystemClock.uptimeMillis()
         val action = event.actionMasked
 
         // Cancel any ongoing finger scroll immediately when stylus touches the screen
-        if (isFingerScrolling || !scroller.isFinished) {
+        if (activeFingerPointerId != MotionEvent.INVALID_POINTER_ID || !scroller.isFinished) {
             isFingerScrolling = false
             activeFingerPointerId = MotionEvent.INVALID_POINTER_ID
             scroller.abortAnimation()
             recycleVelocityTracker()
         }
 
-        val sideButtonOrEraserEnd = isStylusSideButtonHeld(event) || toolType == MotionEvent.TOOL_TYPE_ERASER
+        val sideButtonOrEraserEnd = isStylusSideButtonHeld(event) || event.getToolType(index) == MotionEvent.TOOL_TYPE_ERASER
         val effectiveEraser = activeTool == ActiveTool.ERASER || sideButtonOrEraserEnd
         updateTemporaryEraserState(sideButtonOrEraserEnd && activeTool != ActiveTool.ERASER)
 
         when (action) {
-            MotionEvent.ACTION_DOWN -> {
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     requestUnbufferedDispatch(event)
                 }
-                isStylusDown = true
                 listener?.onCanvasTappedWhileUnpinned()
 
-                activeViewX = event.x
-                activeViewY = event.y
+                activeViewX = event.getX(index)
+                activeViewY = event.getY(index)
 
                 if (effectiveEraser) {
-                    beginEraserGesture(event.x, event.y + scrollOffsetY)
+                    beginEraserGesture(event.getX(index), event.getY(index) + scrollOffsetY)
                 } else {
-                    beginPencilStroke(event)
+                    beginPencilStroke(event, index)
                 }
                 return true
             }
 
             MotionEvent.ACTION_MOVE -> {
-                activeViewX = event.x
-                activeViewY = event.y
+                activeViewX = event.getX(index)
+                activeViewY = event.getY(index)
 
                 if (effectiveEraser) {
                     if (!isErasingGesture) {
@@ -351,31 +413,31 @@ class HandwritingView @JvmOverloads constructor(
                         if (isDrawingStroke) {
                             commitPencilStroke()
                         }
-                        beginEraserGesture(event.x, event.y + scrollOffsetY)
+                        beginEraserGesture(event.getX(index), event.getY(index) + scrollOffsetY)
                     }
-                    continueEraserGesture(event)
+                    continueEraserGesture(event, index)
                 } else {
                     if (isErasingGesture) {
                         // Side button released mid-drag -> switch back to pencil seamlessly
                         commitEraserGesture()
-                        beginPencilStroke(event)
+                        beginPencilStroke(event, index)
                     } else if (isDrawingStroke) {
-                        appendPencilSamples(event)
+                        appendPencilSamples(event, index)
                     }
                 }
                 return true
             }
 
-            MotionEvent.ACTION_UP,
+            MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_UP,
             MotionEvent.ACTION_CANCEL -> {
-                isStylusDown = false
+                activeStylusId = MotionEvent.INVALID_POINTER_ID
                 activeViewX = -1f
                 activeViewY = -1f
 
                 if (isErasingGesture) {
                     commitEraserGesture()
                 } else if (isDrawingStroke) {
-                    appendPencilSamples(event)
+                    appendPencilSamples(event, index)
                     commitPencilStroke()
                 }
 
@@ -391,7 +453,8 @@ class HandwritingView @JvmOverloads constructor(
 
     private fun handleFingerEvent(event: MotionEvent, action: Int): Boolean {
         val now = SystemClock.uptimeMillis()
-        val isCanceled = (event.flags and MotionEvent.FLAG_CANCELED) != 0
+        val isCanceled = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            (event.flags and MotionEvent.FLAG_CANCELED) != 0
         val isPalmSize = event.touchMajor > palmMajorThresholdPx
 
         // Robust palm & accidental touch rejection
@@ -491,26 +554,26 @@ class HandwritingView @JvmOverloads constructor(
         }
     }
 
-    private fun beginPencilStroke(event: MotionEvent) {
+    private fun beginPencilStroke(event: MotionEvent, index: Int) {
         isDrawingStroke = true
         activeRawPoints.clear()
-        appendPencilSamples(event)
+        appendPencilSamples(event, index)
         invalidate()
     }
 
-    private fun appendPencilSamples(event: MotionEvent) {
+    private fun appendPencilSamples(event: MotionEvent, index: Int) {
         val historySize = event.historySize
         for (h in 0 until historySize) {
-            val hx = event.getHistoricalX(h).coerceIn(0f, width.toFloat())
-            val hy = (event.getHistoricalY(h) + scrollOffsetY).coerceAtLeast(0f)
-            val hp = event.getHistoricalPressure(h)
-            val ht = event.getHistoricalAxisValue(MotionEvent.AXIS_TILT, h)
+            val hx = event.getHistoricalX(index, h).coerceIn(0f, width.toFloat())
+            val hy = (event.getHistoricalY(index, h) + scrollOffsetY).coerceAtLeast(0f)
+            val hp = event.getHistoricalPressure(index, h)
+            val ht = event.getHistoricalAxisValue(MotionEvent.AXIS_TILT, index, h)
             activeRawPoints.add(StrokePoint(x = hx, y = hy, pressure = hp, tilt = ht))
         }
-        val x = event.x.coerceIn(0f, width.toFloat())
-        val y = (event.y + scrollOffsetY).coerceAtLeast(0f)
-        val p = event.pressure
-        val t = event.getAxisValue(MotionEvent.AXIS_TILT)
+        val x = event.getX(index).coerceIn(0f, width.toFloat())
+        val y = (event.getY(index) + scrollOffsetY).coerceAtLeast(0f)
+        val p = event.getPressure(index)
+        val t = event.getAxisValue(MotionEvent.AXIS_TILT, index)
         activeRawPoints.add(StrokePoint(x = x, y = y, pressure = p, tilt = t))
         invalidate()
     }
@@ -526,7 +589,8 @@ class HandwritingView @JvmOverloads constructor(
             id = UUID.randomUUID().toString(),
             points = smoothed,
             colorArgb = pencilColorArgb,
-            baseWidthPx = pencilWidthPx
+            baseWidthPx = pencilWidthPx,
+            notebookId = currentNotebookId
         )
 
         spatialIndex.add(stroke)
@@ -553,17 +617,17 @@ class HandwritingView @JvmOverloads constructor(
         invalidate()
     }
 
-    private fun continueEraserGesture(event: MotionEvent) {
+    private fun continueEraserGesture(event: MotionEvent, index: Int) {
         val historySize = event.historySize
         for (h in 0 until historySize) {
-            val hx = event.getHistoricalX(h)
-            val hy = event.getHistoricalY(h) + scrollOffsetY
+            val hx = event.getHistoricalX(index, h)
+            val hy = event.getHistoricalY(index, h) + scrollOffsetY
             interpolateErase(lastEraseDocX, lastEraseDocY, hx, hy)
             lastEraseDocX = hx
             lastEraseDocY = hy
         }
-        val currX = event.x
-        val currY = event.y + scrollOffsetY
+        val currX = event.getX(index)
+        val currY = event.getY(index) + scrollOffsetY
         interpolateErase(lastEraseDocX, lastEraseDocY, currX, currY)
         lastEraseDocX = currX
         lastEraseDocY = currY
@@ -630,11 +694,8 @@ class HandwritingView @JvmOverloads constructor(
         } else {
             if (gesturePartialOriginalMap.isNotEmpty()) {
                 val addedFinal = ArrayList<Stroke>(gesturePartialCurrentIds.size)
-                val all = spatialIndex.allStrokes()
-                for (i in all.indices) {
-                    if (gesturePartialCurrentIds.contains(all[i].id)) {
-                        addedFinal.add(all[i])
-                    }
+                for (id in gesturePartialCurrentIds) {
+                    spatialIndex.getById(id)?.let { addedFinal.add(it) }
                 }
                 listener?.onPartialEraseCommitted(
                     removedOriginal = gesturePartialOriginalMap.values.toList(),
@@ -669,6 +730,6 @@ class HandwritingView @JvmOverloads constructor(
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
         recycleVelocityTracker()
-        tileCache.invalidateAll()
+        tileCache.clearAll()
     }
 }

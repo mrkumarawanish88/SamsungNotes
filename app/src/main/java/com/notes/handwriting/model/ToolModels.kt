@@ -41,5 +41,6 @@ data class UserPreferences(
     val pencilWidthPx: Float = PencilThicknessPreset.FINE.widthPx,
     val eraserMode: EraserMode = EraserMode.STROKE,
     val eraserRadiusPx: Float = EraserThicknessPreset.MEDIUM.radiusPx,
-    val isToolbarPinned: Boolean = true
+    val isToolbarPinned: Boolean = true,
+    val activeNotebookId: String = Stroke.DEFAULT_NOTEBOOK_ID
 )

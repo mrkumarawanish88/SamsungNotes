@@ -3,6 +3,7 @@ package com.notes.handwriting.qa
 import com.notes.handwriting.data.local.NotebookDao
 import com.notes.handwriting.data.local.NotebookEntity
 import com.notes.handwriting.data.local.NotebookRepository
+import com.notes.handwriting.data.local.NotebookSummary
 import com.notes.handwriting.data.local.StrokeEntity
 import com.notes.handwriting.engine.HistoryManager
 import com.notes.handwriting.engine.HistoryOperation
@@ -36,13 +37,65 @@ class QaDefectAndPersistenceAuditTest {
 
         override suspend fun getNotebook(notebookId: String): NotebookEntity? = notebooks[notebookId]
 
+        override suspend fun getNotebookSummaries(): List<NotebookSummary> =
+            notebooks.values
+                .sortedByDescending { it.updatedAt }
+                .map { n ->
+                    NotebookSummary(
+                        id = n.id,
+                        title = n.title,
+                        contentHeightPx = n.contentHeightPx,
+                        scrollOffsetY = n.scrollOffsetY,
+                        createdAt = n.createdAt,
+                        updatedAt = n.updatedAt,
+                        strokeCount = strokes.values.count { it.notebookId == n.id }
+                    )
+                }
+
         override suspend fun upsertNotebook(notebook: NotebookEntity) {
             notebooks[notebook.id] = notebook
             lastLatch?.countDown()
         }
 
+        override suspend fun updateNotebookViewport(
+            notebookId: String,
+            contentHeightPx: Float,
+            scrollOffsetY: Float,
+            updatedAt: Long
+        ): Int {
+            val existing = notebooks[notebookId] ?: return 0
+            notebooks[notebookId] = existing.copy(
+                contentHeightPx = contentHeightPx,
+                scrollOffsetY = scrollOffsetY,
+                updatedAt = updatedAt
+            )
+            lastLatch?.countDown()
+            return 1
+        }
+
+        override suspend fun updateNotebookTitle(notebookId: String, title: String, updatedAt: Long) {
+            val existing = notebooks[notebookId] ?: return
+            notebooks[notebookId] = existing.copy(title = title, updatedAt = updatedAt)
+        }
+
+        override suspend fun deleteNotebookById(notebookId: String) {
+            notebooks.remove(notebookId)
+        }
+
         override suspend fun getAllStrokes(notebookId: String): List<StrokeEntity> =
             strokes.values.filter { it.notebookId == notebookId }.sortedBy { it.createdAt }
+
+        override suspend fun getStrokesPage(notebookId: String, limit: Int, offset: Int): List<StrokeEntity> =
+            strokes.values
+                .filter { it.notebookId == notebookId }
+                .sortedWith(compareBy<StrokeEntity> { it.createdAt }.thenBy { it.id })
+                .drop(offset)
+                .take(limit)
+
+        override suspend fun getStrokesInRange(notebookId: String, topY: Float, bottomY: Float): List<StrokeEntity> =
+            strokes.values
+                .filter { it.notebookId == notebookId && it.maxY >= topY && it.minY <= bottomY }
+                .sortedBy { it.createdAt }
 
         override suspend fun insertStroke(stroke: StrokeEntity) {
             strokes[stroke.id] = stroke
@@ -64,6 +117,24 @@ class QaDefectAndPersistenceAuditTest {
         override suspend fun replaceStrokes(deleteIds: List<String>, insertStrokes: List<StrokeEntity>) {
             if (deleteIds.isNotEmpty()) deleteStrokesByIds(deleteIds)
             if (insertStrokes.isNotEmpty()) insertStrokes(insertStrokes)
+        }
+    }
+
+    @Test
+    fun immediateReloadObservesEveryPreviouslyQueuedWriteInOrder() = runBlocking {
+        val repository = NotebookRepository(FakeNotebookDao())
+        val first = Stroke.fromPoints("first", listOf(StrokePoint(1f, 1f, 0.5f)), 0, 1f)
+        val last = Stroke.fromPoints("last", listOf(StrokePoint(2f, 2f, 0.5f)), 0, 1f)
+
+        repeat(25) {
+            repository.saveStrokeAsync(first, 1000f, 100f)
+            repository.deleteAllStrokesAsync(contentHeightPx = 0f)
+            repository.saveStrokeAsync(last, 1800f, 400f)
+            repository.saveViewportStateAsync(contentHeightPx = 2400f, scrollOffsetY = 520f)
+            val snapshot = repository.loadNotebook(defaultHeightPx = 0f)
+            assertEquals(listOf(last.id), snapshot.strokes.map { it.id })
+            assertEquals(2400f, snapshot.contentHeightPx, 0f)
+            assertEquals(520f, snapshot.scrollOffsetY, 0f)
         }
     }
 
@@ -163,7 +234,7 @@ class QaDefectAndPersistenceAuditTest {
     }
 
     @Test
-    fun defectProof_partialEraserDeletesEntireSparseTwoPointStroke() {
+    fun partialEraserPreservesBothSidesOfSparseTwoPointStroke() {
         val twoPointStroke = Stroke.fromPoints(
             id = "sparse_2pt",
             points = listOf(StrokePoint(0f, 100f, 0.5f), StrokePoint(200f, 100f, 0.5f)),
@@ -173,15 +244,17 @@ class QaDefectAndPersistenceAuditTest {
         )
         val result = PartialEraserEngine.erase(listOf(twoPointStroke), cx = 100f, cy = 100f, radius = 15f)
         assertNotNull(result)
-        // DEFECT PROOF: Both endpoints remain outside the eraser circle, yet PartialEraserEngine drops both
-        // because each surviving segment has size == 1 (PartialEraserEngine.kt:73).
         assertEquals(listOf("sparse_2pt"), result!!.removedStrokes.map { it.id })
-        assertEquals(0, result.addedStrokes.size)
-        println("[QA_AUDIT] DEFECT_CONFIRMED partial_eraser_drops_2pt_stroke removed=1 added=${result.addedStrokes.size} (expected 2 split segments)")
+        assertEquals(2, result.addedStrokes.size)
+        val (left, right) = result.addedStrokes
+        assertEquals(twoPointStroke.points.first(), left.points.first())
+        assertEquals(83.6f, left.points.last().x, 0.001f)
+        assertEquals(116.4f, right.points.first().x, 0.001f)
+        assertEquals(twoPointStroke.points.last(), right.points.last())
     }
 
     @Test
-    fun defectProof_partialEraserCreatedAtZOrderCollision() {
+    fun partialEraserPreservesOriginalCreatedAtWithoutCollision() {
         val pts = (0..20).map { i -> StrokePoint(i * 10f, 100f, 0.6f) }
         val strokeA = Stroke.fromPoints("stroke_A", pts, 0xFF000000.toInt(), 4f, createdAt = 1000L)
         val strokeB = Stroke.fromPoints("stroke_B", pts, 0xFFD93025.toInt(), 4f, createdAt = 1001L)
@@ -189,25 +262,59 @@ class QaDefectAndPersistenceAuditTest {
         val result = PartialEraserEngine.erase(listOf(strokeA), cx = 100f, cy = 100f, radius = 15f)
         assertNotNull(result)
         assertEquals(2, result!!.addedStrokes.size)
-        val secondPiece = result.addedStrokes[1]
-        // DEFECT PROOF: strokeA's second split piece gets createdAt = 1000 + 1 = 1001, colliding with strokeB.
-        assertEquals(strokeB.createdAt, secondPiece.createdAt)
-        println("[QA_AUDIT] DEFECT_CONFIRMED partial_eraser_createdAt_collision strokeB=${strokeB.createdAt} splitPiece2=${secondPiece.createdAt}")
+        assertTrue(result.addedStrokes.all { it.createdAt == strokeA.createdAt })
+        assertNotEquals(strokeB.createdAt, result.addedStrokes[1].createdAt)
     }
 
     @Test
-    fun defectProof_strokeEntityEqualsHashCodeInconsistency() {
+    fun strokeEntityEqualsAndHashCodeIncludeAllPersistedFields() {
         val base = Stroke.fromPoints("e1", listOf(StrokePoint(0f, 0f, 0.5f)), 0xFF000000.toInt(), 4f, createdAt = 100L)
         val entity1 = StrokeEntity.fromDomain(base)
+        val entitySame = entity1.copy()
         val entityDiffTime = entity1.copy(createdAt = 200L)
         val entityDiffBounds = entity1.copy(minX = -999f, maxX = 999f)
 
-        // DEFECT PROOF: equals checks createdAt, hashCode omits createdAt -> equals=false yet same hashCode.
+        assertEquals(entity1, entitySame)
+        assertEquals(entity1.hashCode(), entitySame.hashCode())
         assertNotEquals(entity1, entityDiffTime)
-        assertEquals(entity1.hashCode(), entityDiffTime.hashCode())
-        // DEFECT PROOF: equals omits minX/minY/maxX/maxY -> different bounds treated as equal.
-        assertEquals(entity1, entityDiffBounds)
-        println("[QA_AUDIT] DEFECT_CONFIRMED StrokeEntity_equals_hashCode_mismatch diffCreatedAtEquals=false sameHash=true diffBoundsEquals=true")
+        assertNotEquals(entity1.hashCode(), entityDiffTime.hashCode())
+        assertNotEquals(entity1, entityDiffBounds)
+    }
+
+    @Test
+    fun multiNotebookCreateListRenameSwitchAndDeleteIsolatesStrokes() = runBlocking {
+        val repo = NotebookRepository(FakeNotebookDao())
+        val first = repo.loadNotebook(Stroke.DEFAULT_NOTEBOOK_ID, defaultHeightPx = 1000f)
+        val s1 = Stroke.fromPoints("s1", listOf(StrokePoint(10f, 20f, 0.5f)), 0xFF111111.toInt(), 4f, notebookId = first.notebookId)
+        repo.saveStrokeAsync(s1, contentHeightPx = 1500f, scrollOffsetY = 120f)
+
+        val second = repo.createNotebook("Meeting Notes")
+        val s2 = Stroke.fromPoints("s2", listOf(StrokePoint(50f, 60f, 0.7f)), 0xFF1A73E8.toInt(), 6f, notebookId = second.id)
+        repo.saveStrokeAsync(s2, contentHeightPx = 2200f, scrollOffsetY = 300f)
+
+        repo.renameNotebook(second.id, "Sprint Review")
+        val summaries = repo.listNotebooks()
+        assertEquals(2, summaries.size)
+        val renamed = summaries.first { it.id == second.id }
+        assertEquals("Sprint Review", renamed.title)
+        assertEquals(1, renamed.strokeCount)
+
+        // Saving viewport preserves custom title
+        repo.saveViewportStateAsync(second.id, contentHeightPx = 2600f, scrollOffsetY = 450f)
+        val reloadedSecond = repo.loadNotebook(second.id, defaultHeightPx = 0f)
+        assertEquals("Sprint Review", reloadedSecond.title)
+        assertEquals(listOf("s2"), reloadedSecond.strokes.map { it.id })
+        assertEquals(450f, reloadedSecond.scrollOffsetY, 0.01f)
+
+        // Default notebook remains isolated
+        val reloadedFirst = repo.loadNotebook(first.notebookId, defaultHeightPx = 0f)
+        assertEquals(listOf("s1"), reloadedFirst.strokes.map { it.id })
+        assertEquals(120f, reloadedFirst.scrollOffsetY, 0.01f)
+
+        // Deleting second removes its strokes without affecting default
+        repo.deleteNotebook(second.id)
+        assertEquals(1, repo.listNotebooks().size)
+        assertEquals(listOf("s1"), repo.loadNotebook(first.notebookId, defaultHeightPx = 0f).strokes.map { it.id })
     }
 
     @Test

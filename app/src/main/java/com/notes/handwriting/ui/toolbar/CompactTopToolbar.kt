@@ -6,34 +6,41 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Redo
 import androidx.compose.material.icons.automirrored.rounded.Undo
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoFixNormal
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.ContentCut
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.DriveFileRenameOutline
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.LineWeight
 import androidx.compose.material.icons.rounded.Palette
@@ -44,6 +51,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -59,12 +67,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.notes.handwriting.data.local.NotebookSummary
 import com.notes.handwriting.model.ActiveTool
 import com.notes.handwriting.model.EraserMode
 import com.notes.handwriting.model.EraserThicknessPreset
@@ -72,6 +85,9 @@ import com.notes.handwriting.model.PencilColorPreset
 import com.notes.handwriting.model.PencilThicknessPreset
 import com.notes.handwriting.model.UserPreferences
 import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @Composable
 fun CompactTopToolbar(
@@ -80,8 +96,12 @@ fun CompactTopToolbar(
     canRedo: Boolean,
     isTemporaryEraserActive: Boolean,
     isTemporarilyExpanded: Boolean,
+    showPencilColorBar: Boolean,
+    showEraserActionBar: Boolean,
+    onOpenNotebooks: () -> Unit,
     onSelectPencil: () -> Unit,
     onSelectColor: (Int, Boolean) -> Unit,
+    onDismissInlineBars: () -> Unit,
     onSelectPencilWidth: (Float) -> Unit,
     onSelectEraser: () -> Unit,
     onSelectEraserMode: (EraserMode) -> Unit,
@@ -96,11 +116,10 @@ fun CompactTopToolbar(
     val isExpanded = preferences.isToolbarPinned || isTemporarilyExpanded
     val scrollState = rememberScrollState()
     val coroutineScope = rememberCoroutineScope()
+    val scrollStepPx = with(LocalDensity.current) { 108.dp.roundToPx() }
 
-    var showColorMenu by remember { mutableStateOf(false) }
     var showPencilWidthMenu by remember { mutableStateOf(false) }
-    var showEraserModeMenu by remember { mutableStateOf(false) }
-    var showEraserWidthMenu by remember { mutableStateOf(false) }
+    var showEraserSettingsMenu by remember { mutableStateOf(false) }
 
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -111,32 +130,41 @@ fun CompactTopToolbar(
             enter = fadeIn() + slideInVertically { -it },
             exit = fadeOut() + slideOutVertically { -it }
         ) {
-            Surface(
-                modifier = Modifier
-                    .padding(horizontal = 8.dp, vertical = 6.dp)
-                    .height(44.dp)
-                    .testTag("compact_top_toolbar"),
-                shape = RoundedCornerShape(22.dp),
-                color = Color(0xF5FFFFFF),
-                shadowElevation = 4.dp,
-                tonalElevation = 1.dp
+            BoxWithConstraints(
+                modifier = Modifier.fillMaxWidth(),
+                contentAlignment = Alignment.Center
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(horizontal = 2.dp)
+                // 8 tools * 36.dp + 7 * 2.dp gaps + 24.dp outer/inner padding = 326.dp
+                val isScrollable = maxWidth < 326.dp
+
+                Surface(
+                    modifier = Modifier
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                        .height(44.dp)
+                        .testTag("compact_top_toolbar"),
+                    shape = RoundedCornerShape(22.dp),
+                    color = Color(0xF5FFFFFF),
+                    shadowElevation = 4.dp,
+                    tonalElevation = 1.dp
                 ) {
-                    // Left scroll arrow
-                    ToolbarIconButton(
-                        icon = Icons.Rounded.ChevronLeft,
-                        contentDescription = "Scroll tools left",
-                        selected = false,
-                        enabled = scrollState.value > 0,
-                        onClick = {
-                            coroutineScope.launch {
-                                scrollState.animateScrollTo((scrollState.value - 180).coerceAtLeast(0))
-                            }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 4.dp)
+                    ) {
+                        // Left scroll arrow (only shown if screen is narrow enough to need horizontal scroll)
+                        if (isScrollable) {
+                            ToolbarIconButton(
+                                icon = Icons.Rounded.ChevronLeft,
+                                contentDescription = "Scroll tools left",
+                                selected = false,
+                                enabled = scrollState.value > 0,
+                                onClick = {
+                                    coroutineScope.launch {
+                                        scrollState.animateScrollTo((scrollState.value - scrollStepPx).coerceAtLeast(0))
+                                    }
+                                }
+                            )
                         }
-                    )
 
                     // Scrollable tools row
                     Row(
@@ -146,52 +174,81 @@ fun CompactTopToolbar(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
-                        // 1. Pencil
+                        // 0. Notebooks switcher (open existing / create new)
                         ToolbarIconButton(
-                            icon = Icons.Rounded.Edit,
-                            contentDescription = "Pencil",
-                            selected = preferences.activeTool == ActiveTool.PENCIL && !isTemporaryEraserActive,
-                            onClick = onSelectPencil,
-                            testTag = "tool_pencil"
+                            icon = Icons.Rounded.FolderOpen,
+                            contentDescription = "Notebooks",
+                            selected = false,
+                            onClick = onOpenNotebooks,
+                            testTag = "tool_notebooks"
                         )
 
-                        // 2. Pencil colour selector
-                        Box {
+                        // 1. Pencil (includes active ink color dot; tapping opens non-blocking color strip)
+                        val isPencilSelected = preferences.activeTool == ActiveTool.PENCIL && !isTemporaryEraserActive
+                        Box(contentAlignment = Alignment.Center) {
+                            ToolbarIconButton(
+                                icon = Icons.Rounded.Edit,
+                                contentDescription = "Pencil",
+                                selected = isPencilSelected,
+                                onClick = onSelectPencil,
+                                testTag = "tool_pencil"
+                            )
                             Box(
                                 modifier = Modifier
-                                    .size(36.dp)
+                                    .align(Alignment.BottomEnd)
+                                    .padding(end = 6.dp, bottom = 6.dp)
+                                    .size(8.dp)
                                     .clip(CircleShape)
-                                    .clickable { showColorMenu = true }
-                                    .testTag("tool_color"),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(20.dp)
-                                        .clip(CircleShape)
-                                        .background(Color(preferences.pencilColorArgb))
-                                        .border(1.5.dp, Color(0x33000000), CircleShape)
-                                )
-                            }
-
-                            PencilColorPopover(
-                                expanded = showColorMenu,
-                                selectedColorArgb = preferences.pencilColorArgb,
-                                customColorArgb = preferences.customColorArgb,
-                                onSelectColor = { argb, isCustom ->
-                                    onSelectColor(argb, isCustom)
-                                },
-                                onDismiss = { showColorMenu = false }
+                                    .background(Color(preferences.pencilColorArgb))
+                                    .border(1.dp, Color.White, CircleShape)
                             )
                         }
 
-                        // 3. Pencil thickness selector
+                        // 2. Eraser (right next to Pencil; tapping activates Eraser & opens non-blocking Erase all option)
+                        ToolbarIconButton(
+                            icon = Icons.Rounded.AutoFixNormal,
+                            contentDescription = "Eraser",
+                            selected = preferences.activeTool == ActiveTool.ERASER || isTemporaryEraserActive,
+                            onClick = onSelectEraser,
+                            testTag = "tool_eraser"
+                        )
+
+                        // 3. Undo
+                        ToolbarIconButton(
+                            icon = Icons.AutoMirrored.Rounded.Undo,
+                            contentDescription = "Undo",
+                            selected = false,
+                            enabled = canUndo,
+                            onClick = {
+                                onDismissInlineBars()
+                                onUndo()
+                            },
+                            testTag = "tool_undo"
+                        )
+
+                        // 4. Redo
+                        ToolbarIconButton(
+                            icon = Icons.AutoMirrored.Rounded.Redo,
+                            contentDescription = "Redo",
+                            selected = false,
+                            enabled = canRedo,
+                            onClick = {
+                                onDismissInlineBars()
+                                onRedo()
+                            },
+                            testTag = "tool_redo"
+                        )
+
+                        // 5. Pencil thickness selector
                         Box {
                             ToolbarIconButton(
                                 icon = Icons.Rounded.LineWeight,
                                 contentDescription = "Pencil thickness",
                                 selected = false,
-                                onClick = { showPencilWidthMenu = true },
+                                onClick = {
+                                    onDismissInlineBars()
+                                    showPencilWidthMenu = true
+                                },
                                 testTag = "tool_pencil_thickness"
                             )
                             PencilThicknessPopover(
@@ -202,16 +259,7 @@ fun CompactTopToolbar(
                             )
                         }
 
-                        // 4. Eraser
-                        ToolbarIconButton(
-                            icon = Icons.Rounded.AutoFixNormal,
-                            contentDescription = "Eraser",
-                            selected = preferences.activeTool == ActiveTool.ERASER || isTemporaryEraserActive,
-                            onClick = onSelectEraser,
-                            testTag = "tool_eraser"
-                        )
-
-                        // 5. Eraser mode selector
+                        // 6. Eraser settings (Radius presets & slider + Stroke/Partial eraser mode)
                         Box {
                             ToolbarIconButton(
                                 icon = if (preferences.eraserMode == EraserMode.PARTIAL) {
@@ -219,81 +267,28 @@ fun CompactTopToolbar(
                                 } else {
                                     Icons.Rounded.Tune
                                 },
-                                contentDescription = "Eraser mode",
+                                contentDescription = "Eraser settings",
                                 selected = false,
-                                onClick = { showEraserModeMenu = true },
+                                onClick = {
+                                    onDismissInlineBars()
+                                    showEraserSettingsMenu = true
+                                },
                                 testTag = "tool_eraser_mode"
                             )
-                            EraserModePopover(
-                                expanded = showEraserModeMenu,
+                            EraserSettingsPopover(
+                                expanded = showEraserSettingsMenu,
                                 currentMode = preferences.eraserMode,
+                                currentRadiusPx = preferences.eraserRadiusPx,
                                 onSelectMode = {
                                     onSelectEraserMode(it)
-                                    showEraserModeMenu = false
+                                    showEraserSettingsMenu = false
                                 },
-                                onDismiss = { showEraserModeMenu = false }
-                            )
-                        }
-
-                        // 6. Eraser thickness selector
-                        Box {
-                            Box(
-                                modifier = Modifier
-                                    .size(36.dp)
-                                    .clip(CircleShape)
-                                    .clickable { showEraserWidthMenu = true }
-                                    .testTag("tool_eraser_thickness"),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Canvas(modifier = Modifier.size(20.dp)) {
-                                    val r = (preferences.eraserRadiusPx / 100f)
-                                        .coerceIn(0.25f, 0.9f) * (size.minDimension / 2f)
-                                    drawCircle(
-                                        color = Color(0xFF444444),
-                                        radius = r,
-                                        center = Offset(size.width / 2f, size.height / 2f),
-                                        style = androidx.compose.ui.graphics.drawscope.Stroke(width = 3f)
-                                    )
-                                }
-                            }
-                            EraserThicknessPopover(
-                                expanded = showEraserWidthMenu,
-                                currentRadiusPx = preferences.eraserRadiusPx,
                                 onSelectRadius = onSelectEraserRadius,
-                                onDismiss = { showEraserWidthMenu = false }
+                                onDismiss = { showEraserSettingsMenu = false }
                             )
                         }
 
-                        // 7. Undo
-                        ToolbarIconButton(
-                            icon = Icons.AutoMirrored.Rounded.Undo,
-                            contentDescription = "Undo",
-                            selected = false,
-                            enabled = canUndo,
-                            onClick = onUndo,
-                            testTag = "tool_undo"
-                        )
-
-                        // 8. Redo
-                        ToolbarIconButton(
-                            icon = Icons.AutoMirrored.Rounded.Redo,
-                            contentDescription = "Redo",
-                            selected = false,
-                            enabled = canRedo,
-                            onClick = onRedo,
-                            testTag = "tool_redo"
-                        )
-
-                        // 9. Erase all
-                        ToolbarIconButton(
-                            icon = Icons.Rounded.DeleteSweep,
-                            contentDescription = "Erase all",
-                            selected = false,
-                            onClick = onRequestEraseAll,
-                            testTag = "tool_erase_all"
-                        )
-
-                        // 10. Pin / Unpin
+                        // 7. Pin / Unpin
                         ToolbarIconButton(
                             icon = Icons.Rounded.PushPin,
                             contentDescription = if (preferences.isToolbarPinned) "Unpin toolbar" else "Pin toolbar",
@@ -304,22 +299,47 @@ fun CompactTopToolbar(
                         )
                     }
 
-                    // Right scroll arrow
-                    ToolbarIconButton(
-                        icon = Icons.Rounded.ChevronRight,
-                        contentDescription = "Scroll tools right",
-                        selected = false,
-                        enabled = scrollState.value < scrollState.maxValue,
-                        onClick = {
-                            coroutineScope.launch {
-                                scrollState.animateScrollTo(
-                                    (scrollState.value + 180).coerceAtMost(scrollState.maxValue)
-                                )
+                    // Right scroll arrow (only shown if screen is narrow enough to need horizontal scroll)
+                    if (isScrollable) {
+                        ToolbarIconButton(
+                            icon = Icons.Rounded.ChevronRight,
+                            contentDescription = "Scroll tools right",
+                            selected = false,
+                            enabled = scrollState.value < scrollState.maxValue,
+                            onClick = {
+                                coroutineScope.launch {
+                                    scrollState.animateScrollTo(
+                                        (scrollState.value + scrollStepPx).coerceAtMost(scrollState.maxValue)
+                                    )
+                                }
                             }
-                        }
-                    )
+                        )
+                    }
                 }
             }
+            }
+        }
+
+        // Non-blocking inline pencil color strip: lets user pick a color or immediately start writing
+        AnimatedVisibility(
+            visible = isExpanded && showPencilColorBar && !isTemporaryEraserActive,
+            enter = fadeIn() + slideInVertically { -it / 2 },
+            exit = fadeOut() + slideOutVertically { -it / 2 }
+        ) {
+            PencilColorStrip(
+                selectedColorArgb = preferences.pencilColorArgb,
+                customColorArgb = preferences.customColorArgb,
+                onSelectColor = onSelectColor
+            )
+        }
+
+        // Non-blocking inline eraser action bar: lets user tap Erase all or immediately start erasing
+        AnimatedVisibility(
+            visible = isExpanded && showEraserActionBar && !isTemporaryEraserActive,
+            enter = fadeIn() + slideInVertically { -it / 2 },
+            exit = fadeOut() + slideOutVertically { -it / 2 }
+        ) {
+            EraserActionStrip(onRequestEraseAll = onRequestEraseAll)
         }
 
         // Collapsed expandable arrow when unpinned
@@ -409,12 +429,10 @@ private fun ToolbarIconButton(
 }
 
 @Composable
-private fun PencilColorPopover(
-    expanded: Boolean,
+private fun PencilColorStrip(
     selectedColorArgb: Int,
     customColorArgb: Int,
-    onSelectColor: (Int, Boolean) -> Unit,
-    onDismiss: () -> Unit
+    onSelectColor: (Int, Boolean) -> Unit
 ) {
     var showCustomPicker by remember { mutableStateOf(false) }
     val initialHsv = remember(customColorArgb) {
@@ -424,13 +442,14 @@ private fun PencilColorPopover(
     var sat by remember(customColorArgb) { mutableFloatStateOf(initialHsv[1].coerceAtLeast(0.5f)) }
     var value by remember(customColorArgb) { mutableFloatStateOf(initialHsv[2].coerceAtLeast(0.5f)) }
 
-    DropdownMenu(
-        expanded = expanded,
-        onDismissRequest = {
-            showCustomPicker = false
-            onDismiss()
-        },
-        modifier = Modifier.background(Color.White)
+    Surface(
+        modifier = Modifier
+            .padding(top = 2.dp, start = 12.dp, end = 12.dp)
+            .testTag("pencil_color_bar"),
+        shape = RoundedCornerShape(20.dp),
+        color = Color(0xF8FFFFFF),
+        shadowElevation = 4.dp,
+        tonalElevation = 1.dp
     ) {
         Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
             Row(
@@ -451,7 +470,6 @@ private fun PencilColorPopover(
                             )
                             .clickable {
                                 onSelectColor(preset.argb, false)
-                                onDismiss()
                             },
                         contentAlignment = Alignment.Center
                     ) {
@@ -466,20 +484,25 @@ private fun PencilColorPopover(
                     }
                 }
 
-                // Custom color toggle
+                // Custom color toggle (shows saved custom swatch & active border)
+                val isCustomSelected = PencilColorPreset.entries.none { it.argb == selectedColorArgb }
                 Box(
                     modifier = Modifier
                         .size(28.dp)
                         .clip(CircleShape)
-                        .background(Color(0xFFF1F3F4))
-                        .border(1.dp, Color(0x33000000), CircleShape)
+                        .background(if (isCustomSelected) Color(selectedColorArgb) else Color(customColorArgb).copy(alpha = 0.22f))
+                        .border(
+                            width = if (isCustomSelected) 2.5.dp else 1.dp,
+                            color = if (isCustomSelected) Color(0xFF1A73E8) else Color(0x33000000),
+                            shape = CircleShape
+                        )
                         .clickable { showCustomPicker = !showCustomPicker },
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Palette,
                         contentDescription = "Custom color",
-                        tint = Color(0xFF333333),
+                        tint = if (isCustomSelected) Color.White else Color(0xFF333333),
                         modifier = Modifier.size(16.dp)
                     )
                 }
@@ -508,7 +531,6 @@ private fun PencilColorPopover(
                         onClick = {
                             onSelectColor(previewArgb, true)
                             showCustomPicker = false
-                            onDismiss()
                         }
                     ) {
                         Text("Apply", fontSize = 12.sp)
@@ -567,6 +589,7 @@ private fun PencilThicknessPopover(
                             .size(34.dp)
                             .clip(CircleShape)
                             .background(if (isSelected) Color(0x1F1A73E8) else Color(0xFFF5F5F5))
+                            .semantics { contentDescription = "Pen width ${preset.label}" }
                             .clickable {
                                 onSelectWidth(preset.widthPx)
                                 onDismiss()
@@ -591,10 +614,8 @@ private fun PencilThicknessPopover(
             )
             Slider(
                 value = sliderWidth,
-                onValueChange = {
-                    sliderWidth = it
-                    onSelectWidth(it)
-                },
+                onValueChange = { sliderWidth = it },
+                onValueChangeFinished = { onSelectWidth(sliderWidth) },
                 valueRange = 1.5f..28f,
                 modifier = Modifier.width(200.dp)
             )
@@ -603,50 +624,11 @@ private fun PencilThicknessPopover(
 }
 
 @Composable
-private fun EraserModePopover(
+private fun EraserSettingsPopover(
     expanded: Boolean,
     currentMode: EraserMode,
-    onSelectMode: (EraserMode) -> Unit,
-    onDismiss: () -> Unit
-) {
-    DropdownMenu(
-        expanded = expanded,
-        onDismissRequest = onDismiss,
-        modifier = Modifier.background(Color.White)
-    ) {
-        Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
-            Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(if (currentMode == EraserMode.STROKE) Color(0x1A1A73E8) else Color.Transparent)
-                    .clickable { onSelectMode(EraserMode.STROKE) }
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(Icons.Rounded.Tune, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text("Stroke eraser", fontSize = 13.sp, color = Color(0xFF222222))
-            }
-            Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(if (currentMode == EraserMode.PARTIAL) Color(0x1A1A73E8) else Color.Transparent)
-                    .clickable { onSelectMode(EraserMode.PARTIAL) }
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(Icons.Rounded.ContentCut, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text("Partial eraser", fontSize = 13.sp, color = Color(0xFF222222))
-            }
-        }
-    }
-}
-
-@Composable
-private fun EraserThicknessPopover(
-    expanded: Boolean,
     currentRadiusPx: Float,
+    onSelectMode: (EraserMode) -> Unit,
     onSelectRadius: (Float) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -658,6 +640,13 @@ private fun EraserThicknessPopover(
         modifier = Modifier.background(Color.White)
     ) {
         Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+            // Top section: Eraser radius presets + fine slider
+            Text(
+                text = "Radius: ${sliderRadius.toInt()} px",
+                fontSize = 11.sp,
+                color = Color(0xFF555555)
+            )
+            Spacer(Modifier.height(6.dp))
             Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -669,6 +658,7 @@ private fun EraserThicknessPopover(
                             .size(34.dp)
                             .clip(CircleShape)
                             .background(if (isSelected) Color(0x1F1A73E8) else Color(0xFFF5F5F5))
+                            .semantics { contentDescription = "Eraser radius ${preset.label}" }
                             .clickable {
                                 onSelectRadius(preset.radiusPx)
                                 onDismiss()
@@ -689,20 +679,81 @@ private fun EraserThicknessPopover(
                     }
                 }
             }
-            Spacer(Modifier.height(8.dp))
-            Text(
-                text = "Radius: ${sliderRadius.toInt()} px",
-                fontSize = 11.sp,
-                color = Color(0xFF555555)
-            )
             Slider(
                 value = sliderRadius,
-                onValueChange = {
-                    sliderRadius = it
-                    onSelectRadius(it)
-                },
+                onValueChange = { sliderRadius = it },
+                onValueChangeFinished = { onSelectRadius(sliderRadius) },
                 valueRange = 10f..120f,
                 modifier = Modifier.width(200.dp)
+            )
+
+            HorizontalDivider(color = Color(0x1F000000))
+            Spacer(Modifier.height(6.dp))
+
+            // Bottom section: Eraser mode (Stroke vs Partial)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(if (currentMode == EraserMode.STROKE) Color(0x1A1A73E8) else Color.Transparent)
+                    .clickable { onSelectMode(EraserMode.STROKE) }
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Rounded.Tune, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Stroke eraser", fontSize = 13.sp, color = Color(0xFF222222))
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(if (currentMode == EraserMode.PARTIAL) Color(0x1A1A73E8) else Color.Transparent)
+                    .clickable { onSelectMode(EraserMode.PARTIAL) }
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Rounded.ContentCut, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Partial eraser", fontSize = 13.sp, color = Color(0xFF222222))
+            }
+        }
+    }
+}
+
+@Composable
+private fun EraserActionStrip(
+    onRequestEraseAll: () -> Unit
+) {
+    Surface(
+        modifier = Modifier
+            .padding(top = 2.dp, start = 12.dp, end = 12.dp)
+            .testTag("eraser_action_bar"),
+        shape = RoundedCornerShape(20.dp),
+        color = Color(0xF8FFFFFF),
+        shadowElevation = 4.dp,
+        tonalElevation = 1.dp
+    ) {
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(20.dp))
+                .clickable(onClick = onRequestEraseAll)
+                .padding(horizontal = 14.dp, vertical = 8.dp)
+                .testTag("tool_erase_all"),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.DeleteSweep,
+                contentDescription = "Erase all",
+                tint = Color(0xFFD93025),
+                modifier = Modifier.size(18.dp)
+            )
+            Text(
+                text = "Erase all",
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                color = Color(0xFFD93025)
             )
         }
     }
@@ -710,16 +761,17 @@ private fun EraserThicknessPopover(
 
 @Composable
 fun EraseAllConfirmationDialog(
+    notebookTitle: String,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = Color.White,
-        title = { Text("Clear notebook?", fontSize = 17.sp, color = Color(0xFF111111)) },
+        title = { Text("Clear \"$notebookTitle\"?", fontSize = 17.sp, color = Color(0xFF111111)) },
         text = {
             Text(
-                "All handwritten strokes will be cleared. You can undo this action.",
+                "This will completely reset this notebook like a new note. The notebook title will be kept.",
                 fontSize = 14.sp,
                 color = Color(0xFF444444)
             )
@@ -735,4 +787,242 @@ fun EraseAllConfirmationDialog(
             }
         }
     )
+}
+
+@Composable
+fun NotebooksPickerDialog(
+    notebooks: List<NotebookSummary>,
+    activeNotebookId: String,
+    onSelectNotebook: (String) -> Unit,
+    onCreateNotebook: (String?) -> Unit,
+    onRenameNotebook: (String, String) -> Unit,
+    onDeleteNotebook: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val dateFormatter = remember { SimpleDateFormat("MMM d, HH:mm", Locale.getDefault()) }
+    var renamingTarget by remember { mutableStateOf<NotebookSummary?>(null) }
+    var renameText by remember { mutableStateOf("") }
+    var deletingTarget by remember { mutableStateOf<NotebookSummary?>(null) }
+    var showCreateDialog by remember { mutableStateOf(false) }
+    var newNotebookTitle by remember { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Color.White,
+        title = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "Notebooks",
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color(0xFF111111)
+                )
+                TextButton(
+                    onClick = {
+                        newNotebookTitle = ""
+                        showCreateDialog = true
+                    },
+                    modifier = Modifier.testTag("notebooks_create_new")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = null,
+                        tint = Color(0xFF1A73E8),
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text("New Note", color = Color(0xFF1A73E8), fontSize = 13.sp)
+                }
+            }
+        },
+        text = {
+            if (notebooks.isEmpty()) {
+                Text(
+                    text = "No saved notes yet. Tap New Note to start one.",
+                    fontSize = 14.sp,
+                    color = Color(0xFF555555)
+                )
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 360.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    items(notebooks, key = { it.id }) { item ->
+                        val isActive = item.id == activeNotebookId
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (isActive) Color(0x141A73E8) else Color(0xFFF6F7F8))
+                                .border(
+                                    width = if (isActive) 1.dp else 0.dp,
+                                    color = if (isActive) Color(0x661A73E8) else Color.Transparent,
+                                    shape = RoundedCornerShape(10.dp)
+                                )
+                                .clickable { onSelectNotebook(item.id) }
+                                .padding(horizontal = 12.dp, vertical = 10.dp)
+                                .testTag("notebook_item_${item.id}"),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = item.title,
+                                    fontSize = 14.sp,
+                                    fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = if (isActive) Color(0xFF1A73E8) else Color(0xFF111111),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Spacer(Modifier.height(2.dp))
+                                val strokeLabel = if (item.strokeCount == 1) "1 stroke" else "${item.strokeCount} strokes"
+                                val timeLabel = dateFormatter.format(Date(item.updatedAt))
+                                Text(
+                                    text = "$strokeLabel • $timeLabel",
+                                    fontSize = 11.sp,
+                                    color = Color(0xFF666666)
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    renamingTarget = item
+                                    renameText = item.title
+                                },
+                                modifier = Modifier.size(34.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.DriveFileRenameOutline,
+                                    contentDescription = "Rename ${item.title}",
+                                    tint = Color(0xFF555555),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            IconButton(
+                                onClick = { deletingTarget = item },
+                                modifier = Modifier.size(34.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.DeleteOutline,
+                                    contentDescription = "Delete ${item.title}",
+                                    tint = Color(0xFFD93025),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Close", color = Color(0xFF333333))
+            }
+        }
+    )
+
+    if (showCreateDialog) {
+        AlertDialog(
+            onDismissRequest = { showCreateDialog = false },
+            containerColor = Color.White,
+            title = { Text("New Note", fontSize = 17.sp, color = Color(0xFF111111)) },
+            text = {
+                OutlinedTextField(
+                    value = newNotebookTitle,
+                    onValueChange = { newNotebookTitle = it },
+                    placeholder = { Text("Optional title (e.g. Meeting Notes)") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("new_notebook_title_input")
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showCreateDialog = false
+                        onCreateNotebook(newNotebookTitle.trim().ifEmpty { null })
+                    },
+                    modifier = Modifier.testTag("confirm_create_notebook")
+                ) {
+                    Text("Create", color = Color(0xFF1A73E8))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCreateDialog = false }) {
+                    Text("Cancel", color = Color(0xFF333333))
+                }
+            }
+        )
+    }
+
+    val targetToRename = renamingTarget
+    if (targetToRename != null) {
+        AlertDialog(
+            onDismissRequest = { renamingTarget = null },
+            containerColor = Color.White,
+            title = { Text("Rename notebook", fontSize = 17.sp, color = Color(0xFF111111)) },
+            text = {
+                OutlinedTextField(
+                    value = renameText,
+                    onValueChange = { renameText = it },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val updated = renameText.trim()
+                        if (updated.isNotEmpty()) {
+                            onRenameNotebook(targetToRename.id, updated)
+                        }
+                        renamingTarget = null
+                    }
+                ) {
+                    Text("Save", color = Color(0xFF1A73E8))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { renamingTarget = null }) {
+                    Text("Cancel", color = Color(0xFF333333))
+                }
+            }
+        )
+    }
+
+    val targetToDelete = deletingTarget
+    if (targetToDelete != null) {
+        AlertDialog(
+            onDismissRequest = { deletingTarget = null },
+            containerColor = Color.White,
+            title = { Text("Delete \"${targetToDelete.title}\"?", fontSize = 17.sp, color = Color(0xFF111111)) },
+            text = {
+                Text(
+                    "This permanently deletes this notebook and all its strokes.",
+                    fontSize = 14.sp,
+                    color = Color(0xFF444444)
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        deletingTarget = null
+                        onDeleteNotebook(targetToDelete.id)
+                    }
+                ) {
+                    Text("Delete", color = Color(0xFFD93025))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deletingTarget = null }) {
+                    Text("Cancel", color = Color(0xFF333333))
+                }
+            }
+        )
+    }
 }

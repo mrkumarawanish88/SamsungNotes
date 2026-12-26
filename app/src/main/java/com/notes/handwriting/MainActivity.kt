@@ -1,22 +1,35 @@
 package com.notes.handwriting
 
 import android.os.Bundle
+import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -26,6 +39,10 @@ import com.notes.handwriting.ui.NotesViewModel
 import com.notes.handwriting.ui.canvas.HandwritingView
 import com.notes.handwriting.ui.toolbar.CompactTopToolbar
 import com.notes.handwriting.ui.toolbar.EraseAllConfirmationDialog
+import com.notes.handwriting.ui.toolbar.NotebooksPickerDialog
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
 
@@ -58,6 +75,7 @@ class MainActivity : ComponentActivity() {
     override fun onPause() {
         super.onPause()
         handwritingViewRef?.let { view ->
+            view.commitActiveStrokeIfAny()
             viewModel.persistViewportOnPause(
                 scrollOffsetY = view.scrollOffsetY,
                 contentHeightPx = view.contentHeightPx
@@ -82,40 +100,27 @@ private fun HandwritingAppScreen(
     onViewCreated: (HandwritingView) -> Unit
 ) {
     val uiState by viewModel.uiState.collectAsState()
+    val coroutineScope = rememberCoroutineScope()
     var handwritingView by remember { mutableStateOf<HandwritingView?>(null) }
     var hasLoadedInitial by remember { mutableStateOf(false) }
+    var hasLayout by remember { mutableStateOf(false) }
 
-    // Load initial notebook strokes once DB read completes and View is attached
-    LaunchedEffect(uiState.isLoaded, handwritingView) {
-        val view = handwritingView
-        if (uiState.isLoaded && view != null && !hasLoadedInitial) {
-            hasLoadedInitial = true
-            view.loadNotebookState(
-                strokes = uiState.initialStrokes,
-                savedContentHeightPx = uiState.initialContentHeightPx,
-                savedScrollOffsetY = uiState.initialScrollOffsetY
-            )
-        }
-    }
-
-    // Apply Undo / Redo / EraseAll mutations to HandwritingView
-    LaunchedEffect(uiState.pendingMutation) {
-        val mutation = uiState.pendingMutation ?: return@LaunchedEffect
+    LaunchedEffect(handwritingView, hasLayout) {
         val view = handwritingView ?: return@LaunchedEffect
-        when (mutation) {
-            is CanvasMutation.ReplaceStrokes -> {
-                view.applyExternalStrokesReplaced(
-                    strokesToRemove = mutation.remove,
-                    strokesToAdd = mutation.add,
-                    overrideContentHeight = mutation.overrideContentHeight,
-                    overrideScrollY = mutation.overrideScrollY
-                )
-            }
-            is CanvasMutation.ClearAll -> {
-                view.clearAllStrokes(resetScroll = true)
-            }
+        if (!hasLayout || hasLoadedInitial) return@LaunchedEffect
+        withContext(Dispatchers.Main.immediate) {
+            val snapshot = viewModel.loadCanvas()
+            view.loadNotebookState(
+                strokes = snapshot.strokes,
+                savedContentHeightPx = snapshot.contentHeightPx,
+                savedScrollOffsetY = snapshot.scrollOffsetY,
+                notebookId = snapshot.notebookId
+            )
+            view.listener = viewModel
+            view.visibility = View.VISIBLE
+            hasLoadedInitial = true
+            onViewCreated(view)
         }
-        viewModel.consumePendingMutation()
     }
 
     Box(
@@ -124,12 +129,13 @@ private fun HandwritingAppScreen(
             .background(Color.White)
     ) {
         AndroidView(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .onSizeChanged { hasLayout = it.height > 0 },
             factory = { context ->
                 HandwritingView(context).apply {
-                    listener = viewModel
+                    visibility = View.INVISIBLE
                     handwritingView = this
-                    onViewCreated(this)
                 }
             },
             update = { view ->
@@ -144,38 +150,141 @@ private fun HandwritingAppScreen(
             }
         )
 
+        if (!hasLoadedInitial) return@Box
+
         CompactTopToolbar(
             preferences = uiState.preferences,
             canUndo = uiState.canUndo,
             canRedo = uiState.canRedo,
             isTemporaryEraserActive = uiState.isTemporaryEraserActive,
             isTemporarilyExpanded = uiState.isToolbarTemporarilyExpanded,
+            showPencilColorBar = uiState.showPencilColorBar,
+            showEraserActionBar = uiState.showEraserActionBar,
+            onOpenNotebooks = viewModel::openNotebooksDialog,
             onSelectPencil = viewModel::selectPencil,
             onSelectColor = viewModel::selectPencilColor,
+            onDismissInlineBars = viewModel::dismissInlineToolBars,
             onSelectPencilWidth = viewModel::selectPencilWidth,
             onSelectEraser = viewModel::selectEraser,
             onSelectEraserMode = viewModel::selectEraserMode,
             onSelectEraserRadius = viewModel::selectEraserRadius,
-            onUndo = viewModel::undo,
-            onRedo = viewModel::redo,
+            onUndo = { handwritingView?.applyMutation(viewModel.undo()) },
+            onRedo = { handwritingView?.applyMutation(viewModel.redo()) },
             onRequestEraseAll = viewModel::requestEraseAll,
             onTogglePin = viewModel::toggleToolbarPin,
             onExpandTemporarily = viewModel::expandToolbarTemporarily,
             modifier = Modifier.align(Alignment.TopCenter)
         )
 
+        if (uiState.showNotebooksDialog) {
+            NotebooksPickerDialog(
+                notebooks = uiState.notebooks,
+                activeNotebookId = uiState.activeNotebookId,
+                onSelectNotebook = { targetId ->
+                    val view = handwritingView ?: return@NotebooksPickerDialog
+                    view.commitActiveStrokeIfAny()
+                    coroutineScope.launch {
+                        val snapshot = viewModel.switchNotebook(
+                            targetNotebookId = targetId,
+                            currentScrollOffsetY = view.scrollOffsetY,
+                            currentContentHeightPx = view.contentHeightPx
+                        )
+                        if (snapshot != null) {
+                            view.loadNotebookState(
+                                strokes = snapshot.strokes,
+                                savedContentHeightPx = snapshot.contentHeightPx,
+                                savedScrollOffsetY = snapshot.scrollOffsetY,
+                                notebookId = snapshot.notebookId
+                            )
+                        }
+                    }
+                },
+                onCreateNotebook = { title ->
+                    val view = handwritingView ?: return@NotebooksPickerDialog
+                    view.commitActiveStrokeIfAny()
+                    coroutineScope.launch {
+                        val snapshot = viewModel.createNewNotebook(
+                            title = title,
+                            currentScrollOffsetY = view.scrollOffsetY,
+                            currentContentHeightPx = view.contentHeightPx
+                        )
+                        view.loadNotebookState(
+                            strokes = snapshot.strokes,
+                            savedContentHeightPx = snapshot.contentHeightPx,
+                            savedScrollOffsetY = snapshot.scrollOffsetY,
+                            notebookId = snapshot.notebookId
+                        )
+                    }
+                },
+                onRenameNotebook = viewModel::renameNotebook,
+                onDeleteNotebook = { targetId ->
+                    val view = handwritingView ?: return@NotebooksPickerDialog
+                    view.commitActiveStrokeIfAny()
+                    coroutineScope.launch {
+                        val replacement = viewModel.deleteNotebook(targetId)
+                        if (replacement != null) {
+                            view.loadNotebookState(
+                                strokes = replacement.strokes,
+                                savedContentHeightPx = replacement.contentHeightPx,
+                                savedScrollOffsetY = replacement.scrollOffsetY,
+                                notebookId = replacement.notebookId
+                            )
+                        }
+                    }
+                },
+                onDismiss = viewModel::dismissNotebooksDialog
+            )
+        }
+
         if (uiState.showEraseAllConfirmation) {
             EraseAllConfirmationDialog(
+                notebookTitle = uiState.activeNotebookTitle,
                 onConfirm = {
                     val view = handwritingView
-                    viewModel.confirmEraseAll(
-                        currentStrokes = view?.currentStrokesSnapshot().orEmpty(),
-                        contentHeightPx = view?.contentHeightPx ?: 0f,
-                        scrollOffsetY = view?.scrollOffsetY ?: 0f
-                    )
+                    view?.commitActiveStrokeIfAny()
+                    viewModel.confirmEraseAll()
+                    view?.clearAllStrokes(resetScroll = true)
                 },
                 onDismiss = viewModel::dismissEraseAll
             )
         }
+
+        val errorMsg = uiState.persistenceError
+        if (errorMsg != null) {
+            Surface(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(16.dp),
+                shape = RoundedCornerShape(12.dp),
+                color = Color(0xE6D93025),
+                shadowElevation = 4.dp
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Save failed: $errorMsg",
+                        color = Color.White,
+                        fontSize = 12.sp,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    TextButton(onClick = viewModel::dismissPersistenceError) {
+                        Text("Dismiss", color = Color.White, fontSize = 12.sp)
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun HandwritingView.applyMutation(mutation: CanvasMutation?) {
+    when (mutation) {
+        is CanvasMutation.ReplaceStrokes -> applyExternalStrokesReplaced(
+            mutation.remove, mutation.add, mutation.overrideContentHeight, mutation.overrideScrollY
+        )
+        CanvasMutation.ClearAll -> clearAllStrokes(resetScroll = true)
+        null -> Unit
     }
 }
