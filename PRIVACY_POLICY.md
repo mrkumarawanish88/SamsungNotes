@@ -10,9 +10,9 @@
 
 ## 2. Data Collection & Permissions
 
-- **Offline-First Handwriting:** Quick Notebook does not include analytics SDKs, advertising SDKs, crash uploaders, or third-party trackers, and requires no user account or sign-in.
-- **Local-Only Storage:** Your handwritten notebooks, strokes, scroll positions, trial status, and tool preferences are stored exclusively on your device in private app storage (Android Room SQLite database and Jetpack DataStore).
-- **Optional In-App Purchase (Google Play Billing):** After the 30-day free trial, you may optionally purchase a one-time lifetime unlock (`quick_notebook_lifetime_unlock`) through **Google Play Billing**. Payment processing is handled solely by Google Play under Google's Privacy Policy; Quick Notebook never receives or stores your payment card or billing details.
+- **No Internet Access:** Quick Notebook does not declare the `INTERNET` permission and cannot send or receive data over any network.
+- **No Accounts, Ads, or Purchases:** The app is completely free, requires no sign-in, and includes no in-app purchases, analytics SDKs, advertising SDKs, crash reporters, or third-party trackers.
+- **Local-Only Storage:** Your handwritten notebooks, strokes, scroll positions, and tool preferences are stored exclusively on your device in private app storage (Android Room SQLite database and Jetpack DataStore).
 - **Deletion:** You can delete individual notebooks or clear a notebook at any time inside the app. Uninstalling the app or clearing app storage in Android Settings permanently removes all local data.
 
 ## 3. Children's Privacy

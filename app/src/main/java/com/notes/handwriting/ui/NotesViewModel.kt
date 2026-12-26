@@ -3,10 +3,6 @@ package com.notes.handwriting.ui
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
-import com.notes.handwriting.billing.BillingUiStatus
-import com.notes.handwriting.billing.EntitlementState
-import com.notes.handwriting.billing.PlayBillingManager
-import com.notes.handwriting.billing.TrialEntitlementEvaluator
 import com.notes.handwriting.data.local.NotebookEntity
 import com.notes.handwriting.data.local.NotebookRepository
 import com.notes.handwriting.data.local.NotebookSnapshot
@@ -49,17 +45,12 @@ data class NotesUiState(
     val isTemporaryEraserActive: Boolean = false,
     val isToolbarTemporarilyExpanded: Boolean = false,
     val showEraseAllConfirmation: Boolean = false,
-    val entitlementState: EntitlementState = EntitlementState.TrialActive(TrialEntitlementEvaluator.TRIAL_DAYS),
-    val billingStatus: BillingUiStatus = BillingUiStatus(),
-    val showUnlockDialog: Boolean = false,
     val persistenceError: String? = null
 )
 
 class NotesViewModel(
     private val notebookRepository: NotebookRepository,
-    private val preferencesRepository: PreferencesRepository,
-    private val playBillingManager: PlayBillingManager,
-    private val firstInstallTimeMs: Long
+    private val preferencesRepository: PreferencesRepository
 ) : ViewModel(), HandwritingView.Listener {
 
     private val historyManager = HistoryManager(maxOperations = 150)
@@ -70,7 +61,6 @@ class NotesViewModel(
     private var activeNotebookId: String = Stroke.DEFAULT_NOTEBOOK_ID
     private var latestContentHeightPx: Float = 0f
     private var latestScrollOffsetY: Float = 0f
-    private var hasAutoPromptedExpiredTrial: Boolean = false
 
     init {
         viewModelScope.launch {
@@ -83,78 +73,6 @@ class NotesViewModel(
                 _uiState.update { it.copy(persistenceError = error) }
             }
         }
-        viewModelScope.launch {
-            preferencesRepository.entitlementFlow.collect { ent ->
-                val state = TrialEntitlementEvaluator.evaluate(
-                    isLifetimeUnlocked = ent.isLifetimeUnlocked,
-                    trialStartMs = ent.trialStartMs,
-                    lastSeenWallTimeMs = ent.lastSeenWallTimeMs,
-                    nowMs = System.currentTimeMillis()
-                )
-                val shouldAutoPrompt = state is EntitlementState.TrialExpired && !hasAutoPromptedExpiredTrial
-                if (shouldAutoPrompt) {
-                    hasAutoPromptedExpiredTrial = true
-                }
-                _uiState.update {
-                    it.copy(
-                        entitlementState = state,
-                        showUnlockDialog = when {
-                            state is EntitlementState.Unlocked -> false
-                            shouldAutoPrompt -> true
-                            else -> it.showUnlockDialog
-                        }
-                    )
-                }
-            }
-        }
-        viewModelScope.launch {
-            playBillingManager.status.collect { billing ->
-                _uiState.update {
-                    it.copy(
-                        billingStatus = billing,
-                        entitlementState = if (billing.isUnlocked) EntitlementState.Unlocked else it.entitlementState,
-                        showUnlockDialog = if (billing.isUnlocked) false else it.showUnlockDialog
-                    )
-                }
-            }
-        }
-        playBillingManager.startConnection()
-        onAppResumed()
-    }
-
-    fun onAppResumed() {
-        viewModelScope.launch {
-            preferencesRepository.initializeOrUpdateTrialClock(
-                installTimeMs = firstInstallTimeMs,
-                nowMs = System.currentTimeMillis()
-            )
-        }
-        playBillingManager.refreshPurchases(showRestoreFeedback = false)
-    }
-
-    fun openUnlockDialog() {
-        playBillingManager.clearStatusMessage()
-        _uiState.update {
-            it.copy(
-                showUnlockDialog = true,
-                showNotebooksDialog = false,
-                showPencilColorBar = false,
-                showEraserActionBar = false
-            )
-        }
-    }
-
-    fun dismissUnlockDialog() {
-        playBillingManager.clearStatusMessage()
-        _uiState.update { it.copy(showUnlockDialog = false) }
-    }
-
-    fun restorePurchases() {
-        playBillingManager.refreshPurchases(showRestoreFeedback = true)
-    }
-
-    override fun onReadOnlyWriteAttempted() {
-        openUnlockDialog()
     }
 
     suspend fun loadCanvas(): NotebookSnapshot {
@@ -256,11 +174,7 @@ class NotesViewModel(
         title: String? = null,
         currentScrollOffsetY: Float,
         currentContentHeightPx: Float
-    ): NotebookSnapshot? {
-        if (!_uiState.value.entitlementState.canEdit) {
-            openUnlockDialog()
-            return null
-        }
+    ): NotebookSnapshot {
         _uiState.update { it.copy(showNotebooksDialog = false) }
         notebookRepository.saveViewportStateAsync(
             notebookId = activeNotebookId,
@@ -656,18 +570,11 @@ class NotesViewModel(
 
     class Factory(
         private val notebookRepository: NotebookRepository,
-        private val preferencesRepository: PreferencesRepository,
-        private val playBillingManager: PlayBillingManager,
-        private val firstInstallTimeMs: Long
+        private val preferencesRepository: PreferencesRepository
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return NotesViewModel(
-                notebookRepository = notebookRepository,
-                preferencesRepository = preferencesRepository,
-                playBillingManager = playBillingManager,
-                firstInstallTimeMs = firstInstallTimeMs
-            ) as T
+            return NotesViewModel(notebookRepository, preferencesRepository) as T
         }
     }
 }

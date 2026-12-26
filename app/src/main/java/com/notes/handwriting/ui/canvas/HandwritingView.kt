@@ -43,11 +43,9 @@ class HandwritingView @JvmOverloads constructor(
         fun onScrollSettled(scrollOffsetY: Float, contentHeightPx: Float)
         fun onTemporaryEraserChanged(active: Boolean)
         fun onCanvasTappedWhileUnpinned()
-        fun onReadOnlyWriteAttempted() {}
     }
 
     var listener: Listener? = null
-    var isReadOnly: Boolean = false
 
     private val spatialIndex = SpatialStrokeIndex(bandHeightPx = 512f)
     private val renderer = StrokeRenderer()
@@ -359,10 +357,6 @@ class HandwritingView @JvmOverloads constructor(
 
         if ((action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN) &&
             (toolType == MotionEvent.TOOL_TYPE_STYLUS || toolType == MotionEvent.TOOL_TYPE_ERASER)) {
-            if (isReadOnly) {
-                listener?.onReadOnlyWriteAttempted()
-                return true
-            }
             activeStylusId = event.getPointerId(pointerIndex)
             return handleStylusEvent(event, pointerIndex)
         }
