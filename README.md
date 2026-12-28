@@ -45,7 +45,7 @@ We evaluated **Jetpack Ink API (`androidx.ink`)** against an **optimised native 
 
 ### Prerequisites
 - JDK 17–22 (tested on OpenJDK 21; note Gradle 8.8 does not run on JDK 25+)
-- Android SDK Platform 35 & Build-Tools 35.0.0
+- Android SDK Platform 36 & Build-Tools 36.0.0
 
 ### Build Debug & Release Builds
 ```bash
